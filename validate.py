@@ -857,6 +857,71 @@ def t_no_personal():
 
 check("tracked-файлы без телефона/ника/токена/hex/фамилии", t_no_personal)
 
+print("=== 26. Движок: bootstrap — пути и конфиг ===")
+
+
+def t_engine_bootstrap():
+    import shutil
+    import tempfile
+    from engine.core import bootstrap as bs
+    # ROOT — корень репо (как BASE у validate), содержит core/ и engine/
+    assert bs.ROOT == BASE.resolve(), f"ROOT не корень репо: {bs.ROOT}"
+    assert (bs.ROOT / "core").is_dir() and (bs.ROOT / "engine").is_dir(), \
+        "ROOT без core/ или engine/"
+    # все пути — производные ROOT (в самом модуле нет абсолютных литералов)
+    assert bs.PROFILE_HH == bs.ROOT / "profiles" / "browser-profile-hh"
+    assert bs.PROFILE_RABOTA == bs.ROOT / "profiles" / "browser-profile-rabota"
+    assert bs.PROFILE_HIREHI == bs.ROOT / "profiles" / "browser-profile-hirehi"
+    assert bs.PROFILE_SCAN == bs.ROOT / "profiles" / "browser-profile-scan"
+    assert bs.EVENTS_PATH == bs.ROOT / "data" / "events.jsonl"
+    assert bs.SCREENSHOTS == bs.ROOT / "output" / "screenshots"
+    src = (BASE / "engine" / "core" / "bootstrap.py").read_text(encoding="utf-8")
+    assert not re.search(r"[A-Za-z]:[/\\]", src), "захардкожен путь с диском"
+    # развёрнутая машина: публичная политика + личные слои, если файлы есть
+    cfg = bs.load_engine_config()
+    assert isinstance(cfg.get("pacing", {}).get("hh_pause_min"), int), \
+        "pacing.hh_pause_min нет"
+    miss = bs.personal_missing()
+    assert isinstance(miss, list) and \
+        all(isinstance(x, str) for x in miss), "personal_missing не список строк"
+    if not miss:
+        # personal-файлы на месте: личное смёржено в конфиг
+        assert isinstance(cfg.get("personal"), dict) and cfg["personal"], \
+            "personal-слой не смёржен"
+        for k in ("hh_resume_front", "hh_resume_full"):
+            assert re.fullmatch(r"[0-9a-f]{38}", cfg.get(k) or ""), \
+                f"{k} не полный hex-id резюме"
+        assert isinstance(cfg.get("rabota_x_token"), str) \
+            and len(cfg["rabota_x_token"]) >= 24, "rabota_x_token не смёржен"
+    else:
+        # чистый клон: личное отсутствует и не подсунуто из ниоткуда
+        assert "personal" not in cfg and "rabota_x_token" not in cfg \
+            and "hh_resume_front" not in cfg, "личное без файла"
+    # merge не мутирует источник: повторная загрузка идентична
+    assert bs.load_engine_config() == cfg, "повторная загрузка разошлась"
+    # симуляция чистого клона: только engine.yml — не бросает, список непустой
+    d = Path(tempfile.mkdtemp())
+    (d / "config").mkdir()
+    shutil.copy(BASE / "config" / "engine.yml", d / "config" / "engine.yml")
+    saved_root = bs.ROOT
+    try:
+        bs.ROOT = d
+        assert bs.personal_missing() == ["config/engine-personal.yml",
+                                         "config/profile.yml",
+                                         "config/secrets.yml"], \
+            "чистый клон не перечислил все personal-файлы"
+        clean = bs.load_engine_config()  # не бросает
+        assert clean["pacing"]["hh_pause_min"] == cfg["pacing"]["hh_pause_min"], \
+            "основа engine.yml потерялась без personal"
+        assert "personal" not in clean and "rabota_x_token" not in clean, \
+            "личное из ниоткуда на чистом клоне"
+    finally:
+        bs.ROOT = saved_root
+    return True
+
+
+check("ROOT/пути-от-корня/merge-слоёв/чистый-клон-не-падает", t_engine_bootstrap)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")
