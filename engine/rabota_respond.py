@@ -219,7 +219,14 @@ def main(argv=None) -> int:
     # один профиль = один процесс (правило №6): второй старт = отказ
     PROFILE_RABOTA.mkdir(parents=True, exist_ok=True)
     with ProfileLock(PROFILE_RABOTA):
-        return _respond(args.vid, rid, dry=args.dry)
+        try:
+            return _respond(args.vid, rid, dry=args.dry)
+        except SystemExit:
+            raise
+        except Exception as e:  # крах ≠ not_applied: оркестратор обязан видеть
+            _log(f"воркер упал: {type(e).__name__}: {e}")
+            return _emit(args.vid, "unknown", EXIT_NOT_APPLIED,
+                         crash=type(e).__name__)
 
 
 if __name__ == "__main__":

@@ -1218,6 +1218,139 @@ def t_engine_detectors():
 check("9 зондов node --check / regex / anti_ai-альтернация / ERROR-гварды",
       t_engine_detectors)
 
+print("=== 31. Движок: hh_worker — воркер отклика hh (порт) ===")
+
+
+def t_engine_workers_hh():
+    import contextlib
+    import io
+    import subprocess
+    import tempfile
+    from engine import hh_worker as hw
+    from engine.core import bootstrap as bs
+
+    r = subprocess.run([sys.executable, "engine/hh_worker.py", "--help"],
+                       cwd=BASE, capture_output=True, text=True, timeout=90)
+    assert r.returncode == 0, f"--help упал: {r.stderr.strip()[-120:]}"
+
+    src = (BASE / "engine" / "hh_worker.py").read_text(encoding="utf-8")
+    hits = audit_text("engine/hh_worker.py", src)
+    assert not hits, f"личное в исходнике: {hits}"
+    # \b: иначе «s:/» внутри https:// ловится как диск (в воркере есть URL)
+    assert not re.search(r"\b[A-Za-z]:[\\/]", src), "захардкожен путь с диском"
+
+    # PREF_RE — СЫРАЯ альтернация (заметка T5: экранированный _PREF из
+    # detectors удвоил бы \b — мёртвый код оригинала не переносим)
+    raw = hw._pref_re({"radio_pref_re": [r"\bда\b", "готов"]})
+    assert raw == r"\bда\b|готов", f"PREF_RE не сырая: {raw!r}"
+
+    ans = hw._answers({"personal": {"answers": {"tg": "@t", "city": "Г"}}})
+    assert ans["tg"] == "@t" and ans["city"] == "Г", "конфиг не пробрасывается"
+    for k in ("salary", "format", "phone", "experience", "why", "age"):
+        assert ans.get(k) == "", f"{k} без пустого дефолта"
+
+    rid = {"hh_resume_front": "rf", "hh_resume_full": "rl"}
+    assert hw._resume_id(rid, False) == "rf", "front не выбран"
+    assert hw._resume_id(rid, True) == "rl", "full не выбран"
+
+    d = Path(tempfile.mkdtemp())
+    saved_root = bs.ROOT
+    try:
+        bs.ROOT = d
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            miss = hw.require_personal()
+            code = hw.main(["12345"])
+        assert miss == list(bs.PERSONAL_FILES), \
+            f"чистый клон не перечислил personal: {miss}"
+        assert code == 8, f"без personal main() = {code}, а не 8"
+        assert "examples/engine-personal.yml" in err.getvalue(), \
+            "гейт не подсказал examples/"
+    finally:
+        bs.ROOT = saved_root
+    return True
+
+
+check("hh-воркер: импорт/--help/без личных литералов/PREF_RE/answers/resume/"
+      "personal-гейт 8", t_engine_workers_hh)
+
+print("=== 32. Движок: rabota_respond — отклик rabota по vid ===")
+
+
+def t_engine_workers_rabota():
+    import importlib.util
+    import subprocess
+    src_path = BASE / "engine" / "rabota_respond.py"
+
+    assert src_path.exists(), "engine/rabota_respond.py нет"
+
+    spec = importlib.util.spec_from_file_location("engine_rabota_respond", src_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    cases = [
+        ((200, None), "applied"),
+        ((403, "RESPONSE_ALREADY_SENT"), "already"),
+        ((404, "VACANCY_NOT_FOUND"), "not_found"),
+        ((401, "AUTH_REQUIRED"), "login_dead"),
+        ((429, "TOO_MANY_REQUESTS"), "rate_limited"),
+        ((500, "INTERNAL_ERROR"), "unknown"),
+        ((0, None), "unknown"),
+        ((200, "RESPONSE_ALREADY_SENT"), "applied"),  # 200 важнее кода
+    ]
+    for (status, code), want in cases:
+        got = mod.classify(status, code)
+        assert got == want, f"classify({status}, {code!r}) = {got} ≠ {want}"
+
+    r = subprocess.run([sys.executable, "engine/rabota_respond.py", "--help"],
+                       capture_output=True, text=True, cwd=BASE)
+    assert r.returncode == 0, f"--help rc={r.returncode}: {r.stderr[:100]}"
+
+    src = src_path.read_text(encoding="utf-8")
+    assert "x_token" not in src, "в исходнике есть литерал токена поиска"
+    return True
+
+
+check("classify 6 кейсов / --help → 0 / импорт / без токена поиска",
+      t_engine_workers_rabota)
+
+# Секция Task 8: браузерный флоу не гоняется (сеть/антибот) — импорт,
+# CLI-контракт, отсутствие личных литералов; сам флоу — ревью + боевой прогон.
+print("=== 33. Движок: hirehi_extract — hh_id из карточек hirehi ===")
+
+
+def t_engine_hirehi():
+    import importlib.util
+    import subprocess
+    from engine.core import bootstrap as bs
+    mod_path = BASE / "engine" / "hirehi_extract.py"
+    assert mod_path.exists(), "engine/hirehi_extract.py нет"
+    spec = importlib.util.spec_from_file_location("hirehi_extract", mod_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # импорт не бросает (playwright — лениво)
+    assert callable(mod.extract), "нет функции extract()"
+    assert mod.PROFILE == bs.PROFILE_HIREHI, "профиль не от bootstrap.PROFILE_HIREHI"
+    # encoding="utf-8": ребёнок печатает UTF-8, cp1251-декод роняет reader-thread
+    r = subprocess.run([sys.executable, str(mod_path), "--help"],
+                       capture_output=True, text=True, cwd=BASE,
+                       encoding="utf-8", errors="replace")
+    assert r.returncode == 0, f"--help не 0: {r.stderr.strip()[:100]}"
+    src = mod_path.read_text(encoding="utf-8")
+    assert "2,5 года" not in src, "вшитое письмо не вынесено в конфиг"
+    assert "hirehi_letter" in src, "нет чтения personal.hirehi_letter"
+    for personal_mark in ("Тюмени", "Тюмень", "ТюмГМУ"):
+        assert personal_mark not in src, f"личный текст в коде: {personal_mark}"
+    # lookbehind отличает диск (F:/) от «s:/» в https://
+    assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src), "захардкожен путь с диском"
+    letter = mod._letter_from_config()
+    assert isinstance(letter, str), "_letter_from_config не строка"
+    if not (BASE / "config" / "engine-personal.yml").exists():
+        assert letter == "", "без personal-конфига письмо должно быть пустым"
+    return True
+
+
+check("импорт из пути/--help=0/письмо из конфига/личных литералов нет",
+      t_engine_hirehi)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")

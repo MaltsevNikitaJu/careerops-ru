@@ -73,7 +73,7 @@ def load_engine_config() -> dict:
     if personal:
         cfg = _merge(cfg, {"personal": personal})
     candidate = _read_yaml("config/profile.yml").get("candidate") or {}
-    for k in ("hh_resume_front", "hh_resume_full"):
+    for k in ("hh_resume_front", "hh_resume_full", "rabota_resume_id"):
         if candidate.get(k):
             cfg = _merge(cfg, {k: str(candidate[k])})
     token = _read_yaml("config/secrets.yml").get("rabota_x_token")
