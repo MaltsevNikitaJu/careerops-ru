@@ -188,7 +188,7 @@ JS_TASKS = """([PREF_RE_STR, C]) => {
             else if (/график|занятост|формат/i.test(ctx)) val = C.format;
             else if (/телефон|phone/i.test(ctx)) val = C.phone;
             else if (/telegram|тг|username/i.test(ctx)) val = C.tg;
-            else if (/возраст/i.test(ctx)) val = '25 лет';
+            else if (/возраст/i.test(ctx)) val = C.age || '';
             const proto = window.HTMLTextAreaElement.prototype;
             Object.getOwnPropertyDescriptor(proto, 'value').set.call(t, val);
             t.dispatchEvent(new Event('input', {bubbles: true}));

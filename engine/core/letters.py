@@ -68,7 +68,13 @@ def build(title: str, seed: int = 0, texts: dict | None = None) -> str:
             para = paras.get(key)
             break
     if not para:
-        return ""  # абзац стека (и front-фолбэк) не заполнен
+        # абзац стека (и front-фолбэк) не заполнен — НЕ молчим: half-конфиг
+        # иначе целый класс вакансий тихо уходит без писем (ревью Task 4)
+        import sys
+        matched = next((k for p, k in STACKS if re.search(p, t.lower())), "front")
+        print(f"letters: в personal-конфиге нет абзаца «{matched}» "
+              f"— письмо отключено для «{t[:40]}»", file=sys.stderr)
+        return ""
     closer = closers[seed % len(closers)]
     letter = f"Здравствуйте! Пишу по вакансии «{t}».\n\n{para}\n\n{closer}"
     # ГВАРД (правило №13): название обязано быть в письме

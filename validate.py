@@ -997,6 +997,209 @@ def t_engine_bootstrap():
 
 check("ROOT/пути-от-корня/merge-слоёв/чистый-клон-не-падает", t_engine_bootstrap)
 
+# Секция Task 3: рулипг — живой-PID отказ лока в тесте не проверяется
+# (Windows-краи os.kill(pid, 0)); ветка портирована дословно и проверяется
+# ревью + реальным конкурсом воркеров.
+print("=== 27. Движок: events.py — append-only журнал ===")
+
+
+def t_engine_events():
+    import tempfile
+    from engine.core.events import Events, STATUSES
+    d = Path(tempfile.mkdtemp())
+    e = Events(d / "events.jsonl")
+    assert (d / "events.jsonl").exists(), "конструктор не создал журнал"
+    e.append("hh", "101", "apply_attempt", status="new")
+    assert e.status_of("hh", "101") == "new"
+    assert e.is_done("hh", "101") is False
+    e.append("hh", 102, "note", status="need_human")
+    assert e.status_of("hh", "102") == "need_human", "числовой vid потерян"
+    e.append("hh", "101", "applied", status="applied", evidence="list")
+    assert e.status_of("hh", "101") == "applied"
+    assert e.is_done("hh", "101") is True
+    with (d / "events.jsonl").open("a", encoding="utf-8") as f:
+        f.write("{это не JSON\n")
+    e.append("hh", "103", "skipped", status="skipped")
+    assert e.status_of("hh", "103") == "skipped", "мусорная строка завалила status_of"
+    e.append("hh", "104", "captcha", status="captcha")
+    e.append("hh", "104", "note", status="blocked")  # дубль vid — одна запись
+    w = e.waiting_human()
+    assert sorted(x["vid"] for x in w) == ["102", "104"], f"очередь: {w}"
+    assert e.waiting_human("rabota") == [], "фильтр по платформе не работает"
+    try:
+        e.append("hh", "105", "note", status="нет-такого")
+        return "кривой статус не пойман"
+    except AssertionError:
+        pass
+    assert "applied" in STATUSES and len(STATUSES) == 17, \
+        "статусная модель изменилась"
+    return True
+
+
+check("append/status_of/is_done/мусор-JSON/waiting_human/гвард", t_engine_events)
+
+print("=== 28. Движок: locks.py — PID-лок профиля ===")
+
+
+def t_engine_locks():
+    import os
+    import tempfile
+    from engine.core.locks import ProfileLock
+    d = Path(tempfile.mkdtemp())
+    l1 = ProfileLock(d, name="main")
+    assert l1.acquire() is True, "свободный лок должен браться"
+    assert (d / ".lock-main").exists()
+    assert (d / ".lock-main").read_text(encoding="utf-8") == \
+        str(os.getpid()), "в локе должен лежать PID владельца"
+    assert l1.held is True
+    l1.release()
+    assert not (d / ".lock-main").exists(), "release не удалил лок"
+    l1.release()
+    assert l1.held is False
+    assert ProfileLock(d, name="main").acquire() is True, \
+        "после release лок должен браться"
+    (d / ".lock-scan").write_text("999999", encoding="utf-8")
+    l3 = ProfileLock(d, name="scan")
+    assert l3.acquire() is True, "мёртвый PID должен перезаписываться"
+    assert (d / ".lock-scan").read_text(encoding="utf-8") == \
+        str(os.getpid()), "протухший лок не перезаписан"
+    (d / ".lock-junk").write_text("не-pid", encoding="utf-8")
+    assert ProfileLock(d, name="junk").acquire() is True, \
+        "мусор в локе должен перезаписываться"
+    with ProfileLock(d, name="ctx") as lc:
+        assert lc.held is True and (d / ".lock-ctx").exists()
+    assert not (d / ".lock-ctx").exists(), "выход из with не снял лок"
+    return True
+
+
+check("acquire/release/протухший-PID/мусор/контекстный-менеджер", t_engine_locks)
+
+print("=== 29. Движок: letters — генератор писем (порт без личных текстов) ===")
+
+
+def t_engine_letters():
+    import shutil
+    import tempfile
+    from engine.core import bootstrap as bs
+    from engine.core import letters as L
+    TEXTS = {
+        "paras": {
+            "bitrix": "Тест: наработан с Битриксом.",
+            "php": "Тест: PHP каждый день.",
+            "vue": "Тест: Vue основной стек.",
+            "react": "Тест: React подхватываю.",
+            "node": "Тест: Node в порядке.",
+            "python": "Тест: Python автоматизация.",
+            "full": "Тест: полный цикл.",
+            "front": "Тест: фронтенд вёрстка.",
+        },
+        "closers": ["Тест-клоузер раз.", "Тест-клоузер два.",
+                    "Тест-клоузер три."],
+    }
+    letter = L.build("Frontend (Vue)", seed=0, texts=TEXTS)
+    assert letter and "Frontend (Vue)" in letter, "титула нет в письме"
+    assert "Тест: Vue основной стек." in letter, "vue-стек не сматчился"
+    assert "Тест-клоузер раз." in letter, "closer не попал в письмо"
+    assert "Тест: Python автоматизация." in \
+        L.build("Senior Python Developer", texts=TEXTS), "python не сматчился"
+    assert "Тест: наработан с Битриксом." in \
+        L.build("Full stack разработчик Bitrix", texts=TEXTS), \
+        "bitrix должен выигрывать по порядку STACKS"
+    assert "Тест: фронтенд вёрстка." in \
+        L.build("Инженер-верстальщик", texts=TEXTS), "нет front-фолбэка"
+    assert L.build("ва", texts=TEXTS) == "", "короткий титул не отсечён"
+    assert L.build("", texts=TEXTS) == "", "пустой титул не отсечён"
+    assert L.build("Вакансия", texts=TEXTS) == "", "литерал не отсечён"
+    assert L.build(None, texts=TEXTS) == "", "None не отсечён"
+    seeds = {L.build("Frontend (Vue)", seed=s, texts=TEXTS)
+             for s in range(len(TEXTS["closers"]))}
+    assert len(seeds) == len(TEXTS["closers"]), "seed не вращает closers"
+    # texts=None → личное из конфига; предикат — именно engine-personal.yml
+    # (фикс ревью Task 4: personal_missing() шире нужного — ловил бы
+    # отсутствие profile/secrets при заполненном letters-конфиге)
+    if not (bs.ROOT / "config" / "engine-personal.yml").exists():
+        assert L.build("Frontend (Vue)") == "", \
+            "без personal письмо обязано быть выключено"
+    else:
+        home = L.build("Frontend (Vue)")
+        assert home and "Frontend (Vue)" in home, \
+            "personal заполнен, а письма нет"
+    d = Path(tempfile.mkdtemp())
+    (d / "config").mkdir()
+    shutil.copy(BASE / "config" / "engine.yml", d / "config" / "engine.yml")
+    saved_root = bs.ROOT
+    try:
+        bs.ROOT = d
+        assert L.build("Frontend (Vue)") == "", \
+            "чистый клон без personal — письмо выключено"
+    finally:
+        bs.ROOT = saved_root
+    src = (BASE / "engine" / "core" / "letters.py").read_text(encoding="utf-8")
+    for personal_mark in ("ТюмГМУ", "Тюмени", "Тюмень"):
+        assert personal_mark not in src, f"личный текст в коде: {personal_mark}"
+    assert not re.search(r"[A-Za-z]:[/\\]", src), "захардкожен путь с диском"
+    return True
+
+
+check("letters: стек/гварды/seed-ротация/чистый клон", t_engine_letters)
+
+print("=== 30. Движок: детекторы состояний (JS-зонды) ===")
+
+
+def t_engine_detectors():
+    import subprocess
+    import tempfile
+    from engine.core import detectors as det
+    from engine.core.bootstrap import load_engine_config
+
+    cfg = load_engine_config()
+
+    for key in ("anti_ai_re", "radio_pref_re"):
+        pats = cfg[key]
+        assert isinstance(pats, list) and pats, f"{key} не непустой список"
+        for pat in pats:
+            re.compile(pat)
+
+    probes = [("STATE", det.JS_STATE), ("OPEN", det.JS_OPEN),
+              ("RESUME", det.JS_PICK_RESUME),
+              ("RESUME_OPT", det.JS_PICK_RESUME_OPTION),
+              ("LETTER", det.JS_LETTER), ("TASKS", det.JS_TASKS),
+              ("BOXES", det.JS_BOXES), ("OVERLAYS", det.JS_OVERLAYS),
+              ("SUBMIT", det.JS_SUBMIT)]
+    with tempfile.TemporaryDirectory() as d:
+        for name, js in probes:
+            f = Path(d) / f"probe_{name.lower()}.js"
+            f.write_text(f"const f = {js};\n", encoding="utf-8")
+            r = subprocess.run(["node", "--check", str(f)],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                return f"{name}: {r.stderr.strip()[:100]}"
+
+    anti = "|".join(cfg["anti_ai_re"]).replace("\\", "\\\\")
+    assert anti and anti in det.JS_STATE, \
+        "JS_STATE без эскейпнутой альтернации anti_ai"
+
+    class _Boom:
+        def evaluate(self, *_a, **_k):
+            raise RuntimeError("boom")
+
+        def goto(self, *_a, **_k):
+            raise RuntimeError("boom")
+
+    class _Ok:
+        def evaluate(self, *_a, **_k):
+            return {"state": "FORM"}
+
+    assert det.state(_Boom())["state"] == "ERROR", "state упал без обёртки"
+    assert det.state(_Ok()) == {"state": "FORM"}, "state не пробрасывает снимок"
+    assert det.in_negotiations(_Boom(), "123").startswith("check_failed"), \
+        "in_negotiations бросает наружу"
+    return True
+
+
+check("9 зондов node --check / regex / anti_ai-альтернация / ERROR-гварды",
+      t_engine_detectors)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")
