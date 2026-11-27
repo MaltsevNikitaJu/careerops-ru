@@ -1673,6 +1673,163 @@ def t_import_history():
 check("map_row/статусы/score N/A/идемпотентность/events=import-events/"
       "chat: --help=0 + лок волны → exit 9", t_import_history)
 
+# Секция Task 11: живой прогон rabota_respond НЕ тестируется (браузер/антибот) —
+# семантика покрыта чистыми функциями и фейковым _spawn/_sleep на tmp-трекере.
+print("=== 37. Волна rabota: wave_rabota.py — допуск/трекер/стопы/паузы ===")
+
+
+def t_wave_rabota():
+    import subprocess as sp
+    import tempfile
+    from engine.core.bootstrap import load_engine_config
+    from engine.core.events import Events
+    from core import tracker
+    from core import wave
+    from core import wave_rabota as wr
+
+    d = Path(tempfile.mkdtemp())
+    (d / "data").mkdir()
+    pipe = d / "data" / "pipeline.md"
+    pipe.write_text(
+        "# Инбокс вакансий\n\n## Pending\n\n"
+        "- [ ] https://hh.ru/vacancy/111111 | - | Frontend-разработчик | - | - | posted: 2026-11-27\n"
+        "- [ ] https://hh.ru/vacancy/222222 | - | Senior Fullstack (Python) | - | - | posted: 2026-11-26\n"
+        "- [ ] https://www.rabota.ru/vacancy/5447609 | ООО Ромашка | PHP-разработчик | - | - | posted: 2026-11-27\n"
+        "- [ ] https://hh.ru/vacancy/333333\n"
+        "- [ ] https://hh.ru/vacancy/333333 | - | Дубль | - | - | posted: 2026-11-25\n"
+        "- [ ] https://hh.ru/vacancy/XYZ | - | Без цифр в vid | - | -\n"
+        "\n## Processed\n\n"
+        "- [x] https://hh.ru/vacancy/999999 | - | Старая | - | - | posted: 2026-11-01\n",
+        encoding="utf-8")
+    rows = wave.parse_pending(d, "rabota.ru")
+    assert len(rows) == 1, f"ожидалась 1 rabota-запись: {rows}"
+    assert rows[0]["url"] == "https://www.rabota.ru/vacancy/5447609", rows[0]
+    assert rows[0]["vid"] == "5447609", rows[0]
+    assert rows[0]["title"] == "PHP-разработчик", rows[0]
+    assert wave.parse_pending(pipe, "rabota.ru") == rows, "root=файл расходится"
+    ev = Events(d / "events.jsonl")
+    ev.append("rabota", "5447609", "applied", status="applied", evidence="t")
+    assert wave.exclude_done(rows, ev, platform="rabota") == [], \
+        "is_done('rabota', vid) не отсёк закрытую"
+
+    cfg_pol = load_engine_config()
+    got = wr.admit([
+        {"vid": "1", "title": "Frontend-разработчик"},
+        {"vid": "2", "title": "Продавец-консультант"},
+        {"vid": "3", "title": "Javascript/React разработчик"},  # scam-маска
+        {"vid": "4", "title": ""},
+    ], cfg_pol)
+    assert got == [{"vid": "1", "title": "Frontend-разработчик"}], \
+        f"admit: {got}"
+
+    for status, want in [("applied", "add"), ("already", "skip"),
+                         ("login_dead", "stop"), ("not_found", "skip"),
+                         ("rate_limited", "skip"), ("unknown", "skip"),
+                         ("dry_ok", "skip"), ("", "skip")]:
+        got = wr.tracker_action(status)
+        assert got == want, f"tracker_action({status!r}) = {got} ≠ {want}"
+
+    saved = tracker.APPS, tracker.LEDGER, tracker.FOLLOWUPS
+    tdir = Path(tempfile.mkdtemp())
+    tracker.APPS = tdir / "a.md"
+    tracker.LEDGER = tdir / "l.tsv"
+    tracker.FOLLOWUPS = tdir / "f.md"
+    tracker.APPS.write_text("# t\n\n" + tracker.HEADER + "\n"
+                            "|---|---|---|---|---|---|---|---|---|\n",
+                            encoding="utf-8")
+    try:
+        tracker.add_row("Импорт ООО", "DevOps", "N/A", "import",
+                        notes="import_status=отклик; rabota:5550005")
+        wr.track_applied({"title": "DevOps"}, "5550005")
+        assert len(tracker._load_rows()) == 1, \
+            "маркер rabota:vid из существующей строки не распознан"
+        wr.track_applied({"title": "PHP-разработчик"}, "5447609")
+        wr.track_applied({"title": "PHP-разработчик"}, "5447609")
+        rows_t = tracker._load_rows()
+        assert len(rows_t) == 2, f"идемпотентность add: {len(rows_t)} строк"
+        assert rows_t[1][2] == "—" and rows_t[1][3] == "PHP-разработчик", \
+            rows_t[1]
+        assert rows_t[1][4] == "N/A", "score не N/A"
+        assert rows_t[1][5] == "applied" and rows_t[1][6] == "wave_rabota", \
+            rows_t[1]
+        assert "rabota:5447609" in rows_t[1][8], "нет маркера rabota:vid"
+        assert wr.tracked_vids() == {"5550005", "5447609"}, wr.tracked_vids()
+        led = tracker.LEDGER.read_text(encoding="utf-8").splitlines()
+        assert any(x.split("\t")[0] == "2" and x.split("\t")[3] == "applied"
+                   and x.split("\t")[4] == "wave_rabota" for x in led), led
+        assert "- next #2 " in tracker.FOLLOWUPS.read_text(encoding="utf-8"), \
+            "applied волны не посеял follow-up-пин"
+
+        cfg = {"pacing": {"rabota_pause": [120, 240]}}
+        todo = [{"vid": str(7100 + i), "title": f"V{i}"} for i in range(3)]
+        sleeps = []
+        code, st = wr.run_wave(todo, False, cfg,
+                               _spawn=lambda v, dr: (0, {"outcome": "applied"}),
+                               _sleep=sleeps.append)
+        assert code == 0 and st["applied"] == 3, (code, st)
+        assert len(sleeps) == 2, f"пауза после последнего: {sleeps}"
+        assert all(120 <= s <= 240 for s in sleeps), sleeps
+        assert len(tracker._load_rows()) == 5, "applied без строки трекера"
+        sleeps = []
+        code, st = wr.run_wave(todo, False, cfg,
+                               _spawn=lambda v, dr: (6, {"outcome": "already"}),
+                               _sleep=sleeps.append)
+        assert code == 0 and st["already"] == 3 and st["applied"] == 0, \
+            (code, st)
+        assert sleeps == [], f"пауза после already: {sleeps}"
+        assert len(tracker._load_rows()) == 5, "already дал трекер-дубль"
+        calls = []
+
+        def spawn_ld(v, dr):
+            calls.append(v)
+            return ((3, {"outcome": "login_dead"}) if v == "7101"
+                    else (0, {"outcome": "applied"}))
+
+        code, st = wr.run_wave(todo, False, cfg, _spawn=spawn_ld,
+                               _sleep=lambda s: None)
+        assert code == 3 and calls == ["7100", "7101"], (code, calls)
+        calls = []
+
+        def spawn8(v, dr):
+            calls.append(v)
+            return 8, None
+
+        code, st = wr.run_wave(todo, False, cfg, _spawn=spawn8,
+                               _sleep=lambda s: None)
+        assert code == 8 and calls == ["7100"], (code, calls)
+        n0 = len(tracker._load_rows())
+        sleeps = []
+        code, st = wr.run_wave(todo, True, cfg,
+                               _spawn=lambda v, dr: (0, {"outcome": "dry_ok"}),
+                               _sleep=sleeps.append)
+        assert code == 0 and st["dry_ok"] == 3 and st["applied"] == 0, \
+            (code, st)
+        assert sleeps == [], f"пауза в dry: {sleeps}"
+        assert len(tracker._load_rows()) == n0, "dry записал в трекер"
+        code, st = wr.run_wave(todo, False, cfg,
+                               _spawn=lambda v, dr: (1, {"outcome": "not_found"}),
+                               _sleep=lambda s: None)
+        assert code == 0 and st["other"] == 3 and st["applied"] == 0, \
+            (code, st)
+    finally:
+        tracker.APPS, tracker.LEDGER, tracker.FOLLOWUPS = saved
+
+    src = (BASE / "core" / "wave_rabota.py").read_text(encoding="utf-8")
+    assert "ProfileLock" in src and '"wave"' in src, "нет лока PROFILE_RABOTA"
+    assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src), "захардкожен путь с диском"
+    assert (BASE / "engine" / "rabota_respond.py").is_file(), \
+        "нет субпроцесс-цели rabota_respond"
+
+    r = sp.run([sys.executable, str(BASE / "core" / "wave_rabota.py"), "--help"],
+               capture_output=True, text=True, cwd=BASE,
+               encoding="utf-8", errors="replace", timeout=120)
+    assert r.returncode == 0, f"--help упал: {r.stderr.strip()[:120]}"
+    return True
+
+
+check("parse rabota/admit good+scam/tracker_action/трекер-идемпотент/"
+      "стопы-волны/--help", t_wave_rabota)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")
