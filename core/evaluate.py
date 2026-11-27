@@ -86,6 +86,28 @@ def extract_jd(url: str) -> str:
     return txt[:20000]
 
 
+def fetch_jd_to_archive(url: str, company: str = "?", title: str = "",
+                        posted: str = "?") -> str | None:
+    """SSR-тяг JD вакансии → архив jds/{sha256(url)[:16]}.txt; текст или None.
+
+    Переиспользуемый шов (pack здесь + витрина /api/job?fetch_jd=1 в
+    dashboard_api): формат архива тот же, что исторически писал pack.
+    None — JD пуст (архив не пишем); сетевые ошибки идут наверх
+    исключением (pack падает как раньше, витрина ловит и деградирует
+    в jd_fetched:false, не роняя API).
+    """
+    jd = extract_jd(url)
+    if not jd:
+        return None
+    h = hashlib.sha256(url.encode()).hexdigest()[:16]
+    jf = BASE / "jds" / f"{h}.txt"
+    jf.parent.mkdir(exist_ok=True)
+    jf.write_text(f"URL: {url}\nКомпания: {company or '?'}\n"
+                  f"Титул: {title}\nОпубликовано: {posted}\n"
+                  f"--- JD вербатим ---\n{jd}", encoding="utf-8")
+    return jd
+
+
 def cmd_pack(n: int) -> int:
     pend = load_pending(None)
     if not pend or n > len(pend):
@@ -94,13 +116,13 @@ def cmd_pack(n: int) -> int:
     url, line = pend[n - 1]
     d = parse_pending_line(line)
     print(f"тяну JD: {url} …", file=sys.stderr)
-    jd = extract_jd(url)
+    jd = fetch_jd_to_archive(url, company=d.get("company"),
+                             title=d["title"], posted=d.get("posted", "?"))
+    if jd is None:
+        print("JD пуст — архив не писан, номер отчёта не резервирован",
+              file=sys.stderr)
+        return 1
     h = hashlib.sha256(url.encode()).hexdigest()[:16]
-    jf = BASE / "jds" / f"{h}.txt"
-    jf.parent.mkdir(exist_ok=True)
-    jf.write_text(f"URL: {url}\nКомпания: {d.get('company') or '?'}\n"
-                  f"Титул: {d['title']}\nОпубликовано: {d.get('posted', '?')}\n"
-                  f"--- JD вербатим ---\n{jd}", encoding="utf-8")
     num = reserve_num()
     print(f"=== ПАКЕТ ОЦЕНКИ #{num} — режим modes/oferta_ru.md ===")
     print(f"URL: {url}")

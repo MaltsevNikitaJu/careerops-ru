@@ -758,12 +758,12 @@ def t_dashboard_routes():
             "/api/scores", "/api/ghosts", "/api/followups",
             "/api/events"}
     assert need <= set(routes), f"нет роутов: {need - set(routes)}"
-    ov = routes["/api/overview"]()
+    ov = routes["/api/overview"]({})  # роуты берут query-словарь (секция 41)
     for k in ("funnel", "velocity", "pipeline", "scan", "triage",
               "reports", "followups_due", "ghost_clusters"):
         assert k in ov, f"overview без {k}"
     assert ov["scan"]["total"] > 0, "scan-history пуст"
-    sc = routes["/api/sources"]()
+    sc = routes["/api/sources"]({})
     assert "portals" in sc and len(sc["portals"]) >= 5, "бордов < 5"
     return True
 
@@ -2311,6 +2311,269 @@ def t_index_api():
 
 check("ensure_fresh/dist-гейт/статика/index-stats/унификация парсера",
       t_index_api)
+
+# Секция Task 1 (cards-vitrina): API витрины — /api/jobs (фильтры/поиск/
+# пагинация) + /api/job/<key> (jd_text/report/timeline, fetch_jd=1 на
+# замоканном SSR — сеть не ходим). Боевой index.db и reports/ не трогаем:
+# фикстура — tmp-канон через reindex.rebuild (как секция 39).
+print("=== 41. Витрина: /api/jobs + /api/job/<key> + fetch_jd ===")
+
+
+def t_vitrina_api():
+    import hashlib
+    import shutil
+    import sqlite3
+    import tempfile
+    from core import reindex as rx
+    from core import dashboard_api as api
+    from core import evaluate as ev
+
+    d = Path(tempfile.mkdtemp())
+    data, reps, jds = d / "data", d / "reports", d / "jds"
+    for p in (data, reps, jds):
+        p.mkdir()
+    # канон: hh:777777 — отчёт+JD+трекер+события; hh:111111 — триаж без JD;
+    # rabota — sha1-ключ; +30 синтетических (страница витрины = 24)
+    synth = "".join(
+        f"- [ ] https://hh.ru/vacancy/3000{i:02d} | Синт{i:02d} | "
+        f"Dev {i:02d} | - | - | posted: 2026-11-01\n" for i in range(30))
+    (data / "pipeline.md").write_text(
+        "# Инбокс вакансий\n\n## Pending\n\n"
+        "- [ ] https://hh.ru/vacancy/111111 | - | Junior Frontend | - | - | posted: 2026-11-25\n"
+        "- [ ] https://www.rabota.ru/vacancy/5447601 | ООО Бета | PHP-разработчик | - | 100-150 | posted: 2026-11-26\n"
+        + synth +
+        "\n## Processed\n\n"
+        "- [x] https://hh.ru/vacancy/777777 | Альфа | Старый титул | - | - | posted: 2026-11-19\n",
+        encoding="utf-8")
+    (data / "scan-history.tsv").write_text(
+        "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\tlocation\t"
+        "fingerprint\tposted_at\ttrust_score\ttrust_flags\t"
+        "normalized_company\trequisition_id\tlanguage\tlisting_key\t"
+        "closes_at\temployment_type\n"
+        "https://hh.ru/vacancy/777777\t2026-11-20\thh\tТитул из скана\t"
+        "Альфа\tadded\t\t\t1795123\t100\t\t\t\tru\thh:777777\t\t\n",
+        encoding="utf-8")
+    (data / "triage-log.tsv").write_text(
+        "TRIAGE: MARGINAL | ? | Junior Frontend | 3.4/5 | джун против порога"
+        " | https://hh.ru/vacancy/111111\n", encoding="utf-8")
+    (data / "applications.md").write_text(
+        "# Трекер заявок\n\n"
+        "| # | Date | Company | Role | Score | Status | Source | Report | Notes |\n"
+        "|---|------|---------|------|-------|--------|--------|--------|-------|\n"
+        "| 3 | 2026-11-21 | Альфа | Frontend | 4.6/5 | responded | wave | "
+        "001-alpha | url: https://hh.ru/vacancy/777777 hh:777777 |\n",
+        encoding="utf-8")
+    (data / "status-log.tsv").write_text(
+        "tracker#\tdate\tfrom\tto\tsource\tnote\n"
+        "3\t2026-11-21\t-\tapplied\twave\tсоздана\n"
+        "3\t2026-11-22\tapplied\tresponded\twave\tживой\n", encoding="utf-8")
+    (reps / "001-alpha-2026-11-20.md").write_text(
+        "# 001 — Альфа · Frontend-разработчик\n\n"
+        "**Date:** 2026-11-20 · **URL:** https://hh.ru/vacancy/777777\n"
+        "**Posted:** 2026-11-19\n"
+        "**Score: 4.6/5** · **Decision: strong_apply**\n"
+        "**JD-архив:** jds/jd1.txt\n\n"
+        "## Machine Summary\n```yaml\nscore: 4.6\ndecision: strong_apply\n"
+        "legitimacy: high_confidence\n```\n", encoding="utf-8")
+    (jds / "jd1.txt").write_text(
+        "Стек: vue react. уникальныймаркер для поиска.\n", encoding="utf-8")
+    src = {"pipeline.md": data / "pipeline.md",
+           "scan-history.tsv": data / "scan-history.tsv",
+           "triage-log.tsv": data / "triage-log.tsv",
+           "liveness-checks.tsv": data / "liveness-checks.tsv",  # нет файла
+           "applications.md": data / "applications.md",
+           "status-log.tsv": data / "status-log.tsv",
+           "reports": reps, "jds": jds}
+    db = d / "index.db"
+    st = rx.rebuild(db, src)
+    assert st["jobs"] == 33 and st["jd_texts"] == 1 and st["events"] == 2 \
+        and st["reports"] == 1, st
+
+    # --- /api/jobs: total, страница 24, дефолтный сорт по дате ---
+    r = api.jobs_list({}, db, reps)
+    assert r["total"] == 33 and len(r["items"]) == 24, (r["total"],
+                                                        len(r["items"]))
+    rb_key = hashlib.sha1(
+        b"https://www.rabota.ru/vacancy/5447601").hexdigest()[:16]
+    assert [i["job_key"] for i in r["items"][:3]] == \
+        [rb_key, "hh:111111", "hh:777777"], [i["job_key"] for i in
+                                             r["items"][:3]]
+    alpha = next(i for i in r["items"] if i["job_key"] == "hh:777777")
+    assert alpha == {"job_key": "hh:777777",
+                     "url": "https://hh.ru/vacancy/777777",
+                     "title": "Титул из скана", "company": "Альфа",
+                     "portal": "hh", "posted": "2026-11-19",
+                     "first_seen": "2026-11-20", "salary": "",
+                     "status": "responded", "score": 4.6,
+                     "decision": "strong_apply", "tracker_num": "3",
+                     "hh_id": "777777", "has_jd": True,
+                     "has_report": True}, alpha
+    jun = next(i for i in r["items"] if i["job_key"] == "hh:111111")
+    assert jun["has_jd"] is False and jun["has_report"] is False \
+        and jun["score"] == 3.4, jun
+    r2 = api.jobs_list({"page": ["2"]}, db, reps)
+    assert r2["total"] == 33 and len(r2["items"]) == 9 \
+        and r2["items"][0]["posted"] == "2026-11-01", len(r2["items"])
+    assert api.jobs_list({"page": ["0"]}, db, reps)["items"] == r["items"], \
+        "page=0 не вернулся к первой странице"
+
+    # --- фильтры: равенства, скор-полоса, мусор игнорируется ---
+    assert api.jobs_list({"portal": ["hh"]}, db, reps)["total"] == 32
+    assert api.jobs_list({"status": ["pending"]}, db, reps)["total"] == 32
+    assert api.jobs_list({"status": ["responded"]}, db, reps)["total"] == 1
+    sm = api.jobs_list({"score_min": ["4"]}, db, reps)
+    assert sm["total"] == 1 and sm["items"][0]["job_key"] == "hh:777777", sm
+    assert api.jobs_list({"score_min": ["abc"], "foo": ["bar"]},
+                         db, reps)["total"] == 33, "мусор не игнорируется"
+    sc = api.jobs_list({"sort": ["score"]}, db, reps)
+    assert sc["items"][0]["job_key"] == "hh:777777" \
+        and sc["items"][1]["job_key"] == "hh:111111", sc["items"][:2]
+
+    # --- q: FTS по JD (префикс-токены) + LIKE по титулу в обеих ветках ---
+    fts = api.jobs_list({"q": ["уникальныймаркер"]}, db, reps)
+    assert fts["total"] == 1 and fts["items"][0]["job_key"] == "hh:777777", fts
+    assert api.jobs_list({"q": ["уникальный"]}, db, reps)["total"] == 1, \
+        "префикс-поиск не работает"
+    assert api.jobs_list({"q": ["vue react"]}, db, reps)["total"] == 1
+    assert api.jobs_list({"q": ["Junior"]}, db, reps)["total"] == 1, \
+        "поиск по титулу не работает"
+    assert "total" in api.jobs_list({"q": ['" OR NEAR(1']}, db, reps), \
+        "мусорный q роняет поиск"
+
+    # --- q: LIKE-fallback (meta fts=0 — как на сборке без FTS5) ---
+    con = sqlite3.connect(str(db))
+    con.execute("UPDATE meta SET value='0' WHERE key='fts'")
+    con.execute("UPDATE meta SET value='1' WHERE key='like_fallback'")
+    con.commit()
+    con.close()
+    fb = api.jobs_list({"q": ["уникальныймаркер"]}, db, reps)
+    assert fb["total"] == 1 and fb["items"][0]["has_jd"] is True, fb
+    assert api.jobs_list({"q": ["Junior"]}, db, reps)["total"] == 1
+    assert api.jobs_list({"q": ["%"]}, db, reps)["total"] == 0, \
+        "LIKE-wildcard пользователя не заэкранирован"
+
+    # --- /api/job/<key>: поля + jd_text + report + timeline ---
+    det = api.job_detail("hh:777777", {}, db, reps)
+    assert det["job_key"] == "hh:777777" and det["score"] == 4.6 \
+        and det["status"] == "responded" and det["tracker_num"] == "3", det
+    assert det["jd_text"] == "Стек: vue react. уникальныймаркер для поиска.\n"
+    assert det["report"] == {"num": "001", "score": 4.6,
+                             "decision": "strong_apply"}, det["report"]
+    assert det["timeline"] == [
+        {"date": "2026-11-21", "from": "-", "to": "applied", "source": "wave"},
+        {"date": "2026-11-22", "from": "applied", "to": "responded",
+         "source": "wave"}], det["timeline"]
+    assert det["jd_fetched"] is False
+    bare = api.job_detail("hh:111111", {}, db, reps)
+    assert bare["jd_text"] is None and bare["report"] is None \
+        and bare["timeline"] == [] and bare["jd_fetched"] is False, bare
+    assert api.job_detail("hh:424242", {}, db, reps) is None
+
+    # --- fetch_jd=1: SSR замокан (сеть не ходим), архив пишется в jds/ ---
+    calls = []
+
+    def fake_fetch(url, **kw):
+        calls.append(url)
+        (jds / f"{hashlib.sha256(url.encode()).hexdigest()[:16]}.txt"
+         ).write_text(f"URL: {url}\n--- JD вербатим ---\nсинт-jd",
+                      encoding="utf-8")
+        return "синт-jd"
+
+    orig_fetch = ev.fetch_jd_to_archive
+    ev.fetch_jd_to_archive = fake_fetch
+    try:
+        got = api.job_detail("hh:111111", {"fetch_jd": ["1"]}, db, reps)
+        assert got["jd_text"] == "синт-jd" and got["jd_fetched"] is True \
+            and calls == ["https://hh.ru/vacancy/111111"], got
+        arc = jds / (hashlib.sha256(
+            b"https://hh.ru/vacancy/111111").hexdigest()[:16] + ".txt")
+        assert arc.is_file() and "синт-jd" in arc.read_text(encoding="utf-8")
+        # JD уже есть → SSR не дёргается; флага нет → тоже
+        calls.clear()
+        again = api.job_detail("hh:777777", {"fetch_jd": ["1"]}, db, reps)
+        assert not calls and again["jd_text"] and again["jd_fetched"] is False
+        api.job_detail("hh:111111", {}, db, reps)
+        assert not calls
+
+        def boom(url, **kw):
+            raise RuntimeError("сеть недоступна")
+
+        ev.fetch_jd_to_archive = boom
+        got = api.job_detail("hh:111111", {"fetch_jd": ["1"]}, db, reps)
+        assert got["jd_text"] is None and got["jd_fetched"] is False, got
+        ev.fetch_jd_to_archive = lambda url, **kw: None  # пустой ответ
+        got = api.job_detail("hh:111111", {"fetch_jd": ["1"]}, db, reps)
+        assert got["jd_text"] is None and got["jd_fetched"] is False, got
+    finally:
+        ev.fetch_jd_to_archive = orig_fetch
+
+    # --- реальный шов evaluate: формат архива byte-в-byte, пустой JD ---
+    # (extract_jd и BASE замоканы: ни сети, ни боевого jds/)
+    orig_ex, orig_base = ev.extract_jd, ev.BASE
+    ev.BASE, ev.extract_jd = d, lambda url: "текст вакансии"
+    try:
+        txt = ev.fetch_jd_to_archive("https://hh.ru/vacancy/555555",
+                                     company="Гамма", title="Dev",
+                                     posted="2026-11-27")
+        f555 = d / "jds" / (hashlib.sha256(
+            b"https://hh.ru/vacancy/555555").hexdigest()[:16] + ".txt")
+        assert txt == "текст вакансии" and f555.is_file()
+        assert f555.read_text(encoding="utf-8") == (
+            "URL: https://hh.ru/vacancy/555555\nКомпания: Гамма\n"
+            "Титул: Dev\nОпубликовано: 2026-11-27\n"
+            "--- JD вербатим ---\nтекст вакансии"), "формат архива сменился"
+        ev.extract_jd = lambda url: ""
+        assert ev.fetch_jd_to_archive("https://hh.ru/vacancy/666666") is None
+        assert not (d / "jds" / (hashlib.sha256(
+            b"https://hh.ru/vacancy/666666").hexdigest()[:16]
+            + ".txt")).exists(), "пустой JD писан в архив"
+    finally:
+        ev.extract_jd, ev.BASE = orig_ex, orig_base
+
+    # --- обработчик: параметрический роут + 404 (ensure_fresh подменён —
+    # боевой index.db не трогаем; Handler.__new__ без сокета, как секция 40)
+    orig_fresh = rx.ensure_fresh
+    orig_det, orig_lst = api.job_detail, api.jobs_list
+    rx.ensure_fresh = lambda *a, **k: False
+    api.jobs_list = lambda q: {"echo": q}
+    api.job_detail = lambda key, q: {"key": key} if key == "hh:1" else None
+    try:
+        h = api.Handler.__new__(api.Handler)
+        got = []
+        h._send = lambda code, obj: got.append((code, obj))
+        h._send_file = lambda code, body, ctype: got.append((code, body))
+        h.path = "/api/jobs?portal=hh&page=2&sort=score"
+        h.do_GET()
+        assert got[-1] == (200, {"echo": {"portal": ["hh"], "page": ["2"],
+                                          "sort": ["score"]}}), got[-1]
+        h.path = "/api/job/hh%3A1?fetch_jd=1"  # ключ url-encoded
+        h.do_GET()
+        assert got[-1] == (200, {"key": "hh:1"}), got[-1]
+        h.path = "/api/job/nope"
+        h.do_GET()
+        assert got[-1][0] == 404 and "error" in got[-1][1], got[-1]
+    finally:
+        rx.ensure_fresh, api.job_detail, api.jobs_list = \
+            orig_fresh, orig_det, orig_lst
+
+    # --- код-гарды: личное/абсолютные пути/общий шов/FTS ---
+    src_api = (BASE / "core" / "dashboard_api.py").read_text(encoding="utf-8")
+    assert not audit_text("core/dashboard_api.py", src_api), \
+        "личное в dashboard_api.py"
+    assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src_api), \
+        "захардкожен путь с диском"
+    assert "evaluate.fetch_jd_to_archive" in src_api \
+        and "jd_fts MATCH" in src_api, "витрина мимо шва fetch/FTS"
+    src_ev = (BASE / "core" / "evaluate.py").read_text(encoding="utf-8")
+    assert not audit_text("core/evaluate.py", src_ev), "личное в evaluate.py"
+    assert src_ev.count("fetch_jd_to_archive") >= 2 \
+        and src_ev.count("--- JD вербатим ---") == 1, \
+        "SSR-шов не вынесен в функцию"
+    shutil.rmtree(d, ignore_errors=True)
+    return True
+
+
+check("jobs-листинг/фильтры/FTS+LIKE/деталь/fetch_jd/роуты", t_vitrina_api)
 
 print()
 if FAILS:

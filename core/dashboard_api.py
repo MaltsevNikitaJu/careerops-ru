@@ -23,6 +23,13 @@ Python-процессом).
   /api/events      — хвост ledger (status-log)
   /api/index/stats — статистика индекса (jobs/jd/events/reports/fts +
                      build_stamp) из meta
+  /api/jobs        — витрина вакансий: portal/status/score_min/q/sort/
+                     page → {total, items} (колонки jobs + has_jd +
+                     has_report; страница 24, q — FTS по JD/титулу либо
+                     LIKE-fallback)
+  /api/job/<key>   — карточка целиком: все поля + jd_text + report +
+                     timeline; ?fetch_jd=1 при отсутствии JD тянет его
+                     SSR-швом evaluate.fetch_jd_to_archive в jds/
 
 Запуск: python core/dashboard_api.py [порт]
 """
@@ -37,12 +44,13 @@ import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 sys.stdout.reconfigure(encoding="utf-8")
 BASE = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE))
 
+from core import evaluate
 from core import reindex
 from core import tracker
 from core.stats import funnel, velocity
@@ -229,9 +237,200 @@ def triage_counts() -> dict:
     return {"total": len(lines), "verdicts": dict(verdicts)}
 
 
+JOBS_PAGE = 24                                  # страница витрины (план)
+_JOB_ROUTE = re.compile(r"^/api/job/([^/]+)$")  # параметрический роут карточки
+
+
+def _one(q: dict, name: str) -> str:
+    """Первое значение query-параметра (нет/пусто → '').
+
+    Строгий разбор: неизвестные параметры просто не читаются, пустые и
+    мусорные значения трактуются как отсутствующие.
+    """
+    v = q.get(name)
+    return v[0].strip() if v else ""
+
+
+def _like(text: str) -> str:
+    """LIKE-паттерн подстроки; %/_ экранируются (искать литерал, не маску)."""
+    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace(
+        "_", "\\_") + "%"
+
+
+def _fts_query(text: str) -> str:
+    """FTS5-матч пользовательского запроса: токены кавычены + префикс-*.
+
+    Кавычка внутри удваивается — операторы/скобки FTS становятся
+    литералами, инъекция синтаксиса исключена: 'vue react' → "vue"* "react"*.
+    Токены без единого словесного символа отбрасываются (пустая фраза —
+    не валидный MATCH).
+    """
+    toks = [t for t in text.split() if re.search(r"\w", t)]
+    return " ".join('"' + t.replace('"', '""') + '"*' for t in toks)
+
+
+def _report_links(reports_dir: Path | None = None) -> dict[str, dict]:
+    """job_key → свежайший отчёт {num, score, decision} (канон reports/).
+
+    В индексе reports не несут job_key (связь отчёт↔вакансия живёт в URL
+    файла), а витрине нужны и num, и has_report — читаем канон тем же
+    парсером reindex.parse_report (прецедент: /api/scores), дедуп по
+    номеру как в _report_rows.
+    """
+    rd = BASE / "reports" if reports_dir is None else Path(reports_dir)
+    out: dict[str, dict] = {}
+    seen: set[str] = set()
+    for f in sorted(rd.glob("*.md")):
+        r = reindex.parse_report(f)
+        if r is None or len(f.stem.split("-", 2)) < 3 or not r["url"] \
+                or r["num"] in seen:
+            continue  # не отчёт / имя не по канону / дубль номера / нет URL
+        seen.add(r["num"])
+        key = reindex._keys(r["url"])[0]  # вывод ключа — общий с индексом
+        cur = out.get(key)
+        if cur is None or (r["date"], r["num"]) > (cur["date"], cur["num"]):
+            out[key] = {"num": r["num"], "score": r["score"],
+                        "decision": r["decision"]}
+    return out
+
+
+def jobs_list(q: dict, db_path: Path | None = None,
+              reports_dir: Path | None = None) -> dict:
+    """Витрина: {total, items} по jobs c фильтрами/поиском/пагинацией.
+
+    portal/status — равенство; score_min — «>=»; q — FTS по JD-тексту
+    (префикс-токены) + LIKE по титулу, при выключенном FTS — LIKE по
+    title и jd_texts.raw; sort posted|score (мусор → posted), свежие
+    сверху; page с 1, по JOBS_PAGE позиций. items — колонки jobs +
+    has_jd (EXISTS) + has_report (URL-связь отчёта, _report_links).
+    SQL параметризован; соединение короткоживущее (паттерн index_stats).
+    """
+    p = reindex.DB_PATH if db_path is None else Path(db_path)
+    if not p.exists():  # чистый клон: базу создаст ensure_fresh запроса
+        return {"total": 0, "items": []}
+    where: list[str] = []
+    params: list = []
+    portal = _one(q, "portal")
+    if portal:
+        where.append("portal = ?")
+        params.append(portal)
+    status = _one(q, "status")
+    if status:
+        where.append("status = ?")
+        params.append(status)
+    score_min = _one(q, "score_min")
+    if score_min:
+        try:
+            sm = float(score_min)
+        except ValueError:
+            sm = None  # мусор — фильтра нет
+        if sm is not None:
+            where.append("score >= ?")
+            params.append(sm)
+    q_text = _one(q, "q")
+    try:
+        page = max(1, int(_one(q, "page")))
+    except ValueError:
+        page = 1
+    sort = _one(q, "sort")
+    order = ("score DESC, posted DESC, job_key" if sort == "score"
+             else "posted DESC, job_key")
+    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
+    try:
+        fts_on = False
+        if q_text:
+            meta = dict(con.execute("SELECT key, value FROM meta"))
+            fts_on = meta.get("fts") == "1"
+        if q_text:
+            fq = _fts_query(q_text) if fts_on else ""
+            if fq:
+                where.append(
+                    "(job_key IN (SELECT jd_texts.job_key FROM jd_fts JOIN "
+                    "jd_texts ON jd_texts.rowid = jd_fts.rowid WHERE "
+                    "jd_fts MATCH ?) OR title LIKE ? ESCAPE '\\')")
+                params += [fq, _like(q_text)]
+            elif fts_on:  # все токены мусорные — остаётся титул
+                where.append("title LIKE ? ESCAPE '\\'")
+                params.append(_like(q_text))
+            else:  # сборка без FTS5: LIKE по титулу и сырому JD
+                where.append("(title LIKE ? ESCAPE '\\' OR job_key IN "
+                             "(SELECT job_key FROM jd_texts WHERE raw LIKE ?"
+                             " ESCAPE '\\'))")
+                params += [_like(q_text), _like(q_text)]
+        wsql = (" WHERE " + " AND ".join(where)) if where else ""
+        total = con.execute("SELECT COUNT(*) FROM jobs" + wsql,
+                            params).fetchone()[0]
+        rows = con.execute(
+            f"SELECT {','.join(reindex.JOBS_COLS)},"
+            "EXISTS(SELECT 1 FROM jd_texts WHERE jd_texts.job_key = "
+            f"jobs.job_key) FROM jobs{wsql} ORDER BY {order} "
+            "LIMIT ? OFFSET ?", (*params, JOBS_PAGE, (page - 1) * JOBS_PAGE)
+        ).fetchall()
+    finally:
+        con.close()
+    links = _report_links(reports_dir)
+    items = []
+    for r in rows:
+        it = dict(zip(reindex.JOBS_COLS, r[:len(reindex.JOBS_COLS)]))
+        it["has_jd"] = bool(r[len(reindex.JOBS_COLS)])
+        it["has_report"] = r[0] in links
+        items.append(it)
+    return {"total": total, "items": items}
+
+
+def job_detail(job_key: str, q: dict, db_path: Path | None = None,
+               reports_dir: Path | None = None) -> dict | None:
+    """Полная карточка вакансии; None — ключа нет в индексе.
+
+    jd_text — из jd_texts либо (fetch_jd=1 и текста нет) SSR-тега общим
+    швом evaluate.fetch_jd_to_archive: архив в jds/, текст в ответе,
+    jd_fetched:true; сеть недоступна/пусто → jd_text:null, jd_fetched:
+    false, API не падает. timeline — события ledger по tracker_num
+    (номер мапится на вакансию маркером hh:vid/rabota:vid при сборке
+    индекса). report — {num, score, decision} свежайшего отчёта.
+    """
+    p = reindex.DB_PATH if db_path is None else Path(db_path)
+    if not p.exists():
+        return None
+    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
+    try:
+        row = con.execute(
+            f"SELECT {','.join(reindex.JOBS_COLS)} FROM jobs "
+            "WHERE job_key = ?", (job_key,)).fetchone()
+        if row is None:
+            return None
+        job = dict(zip(reindex.JOBS_COLS, row))
+        jd = con.execute("SELECT raw FROM jd_texts WHERE job_key = ?",
+                         (job_key,)).fetchone()
+        jd_text = jd[0] if jd else None
+        timeline = []
+        if job["tracker_num"]:
+            timeline = [{"date": d, "from": f, "to": t, "source": s}
+                        for d, f, t, s in con.execute(
+                            "SELECT date, from_st, to_st, source FROM events "
+                            "WHERE num = ? ORDER BY date, rowid",
+                            (job["tracker_num"],))]
+    finally:
+        con.close()
+    jd_fetched = False
+    if not jd_text and _one(q, "fetch_jd") == "1" and job["url"]:
+        try:
+            txt = evaluate.fetch_jd_to_archive(job["url"])
+        except Exception:  # сеть недоступна — витрина не падает
+            txt = None
+        if txt:
+            jd_text = txt
+            jd_fetched = True
+    job.update(jd_text=jd_text, jd_fetched=jd_fetched,
+               report=_report_links(reports_dir).get(job_key),
+               timeline=timeline)
+    return job
+
+
 def build_routes() -> dict:
     return {
-        "/api/overview": lambda: {
+        "/api/jobs": lambda q: jobs_list(q),
+        "/api/overview": lambda q: {
             "funnel": funnel(), "velocity": velocity(),
             "pipeline": pipeline_counts(), "scan": {
                 "total": scan_stats()["total"],
@@ -241,13 +440,13 @@ def build_routes() -> dict:
             "followups_due": len(tracker.due_followups()),
             "ghost_clusters": len(find_clusters()),
         },
-        "/api/sources": lambda: scan_stats(),
-        "/api/scans": lambda: {"by_day": scan_stats()["by_day"]},
-        "/api/scores": lambda: {"reports": report_summaries()},
-        "/api/ghosts": lambda: {"clusters": find_clusters()},
-        "/api/followups": lambda: {"due": tracker.due_followups()},
-        "/api/events": lambda: {"events": ledger_tail()},
-        "/api/index/stats": lambda: index_stats(),
+        "/api/sources": lambda q: scan_stats(),
+        "/api/scans": lambda q: {"by_day": scan_stats()["by_day"]},
+        "/api/scores": lambda q: {"reports": report_summaries()},
+        "/api/ghosts": lambda q: {"clusters": find_clusters()},
+        "/api/followups": lambda q: {"due": tracker.due_followups()},
+        "/api/events": lambda q: {"events": ledger_tail()},
+        "/api/index/stats": lambda q: index_stats(),
     }
 
 
@@ -255,14 +454,28 @@ class Handler(BaseHTTPRequestHandler):
     routes = build_routes()
 
     def do_GET(self):
-        path = self.path.split("?")[0].rstrip("/") or "/"
+        u = urlsplit(self.path)
+        path = u.path.rstrip("/") or "/"
+        q = parse_qs(u.query)
         try:
             fn = self.routes.get(path)
             if fn:
                 warn = _ensure_index()  # ленивая свежесть перед /api/*
-                body = fn()
+                body = fn(q)
                 if warn and isinstance(body, dict):
                     body["index_warning"] = warn  # деградация, не падение
+                self._send(200, body)
+                return
+            m = _JOB_ROUTE.match(path)
+            if m:  # /api/job/<job_key> — параметрический роут витрины
+                warn = _ensure_index()
+                body = job_detail(unquote(m.group(1)), q)
+                if body is None:
+                    self._send(404, {"error": "нет вакансии "
+                                             f"{unquote(m.group(1))}"})
+                    return
+                if warn:
+                    body["index_warning"] = warn
                 self._send(200, body)
                 return
             code, payload, ctype = static_response(path)
