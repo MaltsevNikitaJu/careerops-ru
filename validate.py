@@ -1953,6 +1953,202 @@ def t_push_audit():
 check("диффы всех коммитов ветки без личного (Ruling 2: реестр ≠ утечка)",
       t_push_audit)
 
+# Секция Task 1 (sqlite-index): производный индекс на синтетике — реальный
+# прогон на боевом каноне делает контроллер после ревью (621+ вакансий).
+print("=== 39. SQLite-индекс: reindex — схема/пересборка/свежесть ===")
+
+
+def t_reindex():
+    import hashlib
+    import os
+    import shutil
+    import sqlite3
+    import subprocess
+    import tempfile
+    import time
+    from core import reindex as rx
+
+    d = Path(tempfile.mkdtemp())
+    data, reps, jds = d / "data", d / "reports", d / "jds"
+    for p in (data, reps, jds):
+        p.mkdir()
+    # мини-канон: вакансия с отчётом (hh:777777), вакансия только в
+    # инбоксе (hh:111111 + score из триажа), rabota-вакансия (sha1-ключ)
+    (data / "pipeline.md").write_text(
+        "# Инбокс вакансий\n\n## Pending\n\n"
+        "- [ ] https://hh.ru/vacancy/111111 | - | Junior Frontend | - | - | posted: 2026-11-25\n"
+        "- [ ] https://www.rabota.ru/vacancy/5447601 | ООО Бета | PHP-разработчик | - | 100-150 | posted: 2026-11-26\n"
+        "\n## Processed\n\n"
+        "- [x] https://hh.ru/vacancy/777777 | Альфа | Старый титул | - | - | posted: 2026-11-19\n",
+        encoding="utf-8")
+    (data / "scan-history.tsv").write_text(
+        "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\tlocation\t"
+        "fingerprint\tposted_at\ttrust_score\ttrust_flags\t"
+        "normalized_company\trequisition_id\tlanguage\tlisting_key\t"
+        "closes_at\temployment_type\n"
+        "https://hh.ru/vacancy/777777\t2026-11-20\thh\tТитул из скана\t"
+        "Альфа\tadded\t\t\t1795123\t100\t\t\t\tru\thh:777777\t\t\n",
+        encoding="utf-8")
+    (data / "triage-log.tsv").write_text(
+        "TRIAGE: MARGINAL | ? | Junior Frontend | 3.4/5 | джун против порога"
+        " | https://hh.ru/vacancy/111111\n", encoding="utf-8")
+    (data / "applications.md").write_text(
+        "# Трекер заявок\n\n"
+        "| # | Date | Company | Role | Score | Status | Source | Report | Notes |\n"
+        "|---|------|---------|------|-------|--------|--------|--------|-------|\n"
+        "| 3 | 2026-11-21 | Альфа | Frontend | 4.6/5 | responded | wave | "
+        "001-alpha | url: https://hh.ru/vacancy/777777 hh:777777 |\n",
+        encoding="utf-8")
+    (data / "status-log.tsv").write_text(
+        "tracker#\tdate\tfrom\tto\tsource\tnote\n"
+        "3\t2026-11-21\t-\tapplied\twave\tсоздана\n"
+        "3\t2026-11-22\tapplied\tresponded\twave\tживой\n", encoding="utf-8")
+    (reps / "001-alpha-2026-11-20.md").write_text(
+        "# 001 — Альфа · Frontend-разработчик\n\n"
+        "**Date:** 2026-11-20 · **URL:** https://hh.ru/vacancy/777777\n"
+        "**Posted:** 2026-11-19\n"
+        "**Score: 4.6/5** · **Decision: strong_apply**\n"
+        "**JD-архив:** jds/jd1.txt\n\n"
+        "## Machine Summary\n```yaml\nscore: 4.6\ndecision: strong_apply\n"
+        "legitimacy: high_confidence\n```\n", encoding="utf-8")
+    (jds / "jd1.txt").write_text(
+        "Стек: vue react. уникальныймаркер для поиска.\n", encoding="utf-8")
+    src = {"pipeline.md": data / "pipeline.md",
+           "scan-history.tsv": data / "scan-history.tsv",
+           "triage-log.tsv": data / "triage-log.tsv",
+           "liveness-checks.tsv": data / "liveness-checks.tsv",  # нет файла
+           "applications.md": data / "applications.md",
+           "status-log.tsv": data / "status-log.tsv",
+           "reports": reps, "jds": jds}
+    db = d / "index.db"
+
+    st = rx.rebuild(db, src)
+    assert st == {"jobs": 3, "jd_texts": 1, "events": 2, "reports": 1,
+                  "fts": st["fts"]} and isinstance(st["fts"], bool), st
+    con = sqlite3.connect(str(db))
+    try:
+        cols = ("job_key,url,title,company,portal,posted,first_seen,salary,"
+                "status,score,decision,tracker_num,hh_id")
+        job = con.execute(f"SELECT {cols} FROM jobs WHERE job_key='hh:777777'"
+                          ).fetchone()
+        assert job == ("hh:777777", "https://hh.ru/vacancy/777777",
+                       "Титул из скана", "Альфа", "hh", "2026-11-19",
+                       "2026-11-20", "", "responded", 4.6, "strong_apply",
+                       "3", "777777"), job
+        # title из скана не затёрт инбоксом; score из Machine Summary,
+        # а не из трекера/триажа; статус заявки каноничнее статуса скана
+        jun = con.execute("SELECT title,score,status,posted,portal,tracker_num"
+                          " FROM jobs WHERE job_key='hh:111111'").fetchone()
+        assert jun == ("Junior Frontend", 3.4, "pending", "2026-11-25",
+                       "hh.ru", ""), jun
+        rb_url = "https://www.rabota.ru/vacancy/5447601"
+        rb_key = hashlib.sha1(rb_url.encode("utf-8")).hexdigest()[:16]
+        rb = con.execute("SELECT url,company,salary,hh_id,status FROM jobs "
+                         "WHERE job_key=?", (rb_key,)).fetchone()
+        assert rb == (rb_url, "ООО Бета", "100-150", "", "pending"), rb
+        # события — из ledger, шапка tracker# отброшена
+        evs = con.execute("SELECT num,from_st,to_st,source FROM events "
+                          "ORDER BY rowid").fetchall()
+        assert evs == [("3", "-", "applied", "wave"),
+                       ("3", "applied", "responded", "wave")], evs
+        rep = con.execute("SELECT num,slug,date,score,decision,file FROM "
+                          "reports").fetchone()
+        assert rep == ("001", "alpha", "2026-11-20", 4.6, "strong_apply",
+                       "001-alpha-2026-11-20.md"), rep
+        meta = dict(con.execute("SELECT key,value FROM meta"))
+        assert (meta["like_fallback"] == "0") == st["fts"] and \
+            meta["count:jobs"] == "3" and meta["build_stamp"], meta
+        # поиск по JD: FTS5-зонд либо честный LIKE-fallback
+        if st["fts"]:
+            tables = {r[0] for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            assert "jd_fts" in tables, "fts=True без таблицы jd_fts"
+            hit = con.execute(
+                "SELECT jd_texts.job_key FROM jd_fts JOIN jd_texts "
+                "ON jd_texts.rowid=jd_fts.rowid "
+                "WHERE jd_fts MATCH 'уникальныймаркер'").fetchall()
+        else:
+            hit = con.execute("SELECT job_key FROM jd_texts WHERE raw LIKE "
+                              "'%уникальныймаркер%'").fetchall()
+        assert hit == [("hh:777777",)], hit
+
+        def digest() -> str:
+            lines = []
+            for ln in con.iterdump():
+                m = re.match(r'INSERT INTO "?(\w+)', ln)
+                if m and m.group(1) in ("jobs", "jd_texts", "events",
+                                        "reports"):
+                    lines.append(ln)
+            assert lines, "iterdump без строк индекса"
+            return hashlib.md5("\n".join(lines).encode("utf-8")).hexdigest()
+
+        chk = digest()
+    finally:
+        con.close()
+    # идемпотентность: счётчики и контрольная сумма содержимого равны
+    # (meta не в чексумме: build_stamp/mtimes меняются по определению)
+    assert rx.rebuild(db, src) == st, "повторная пересборка разошлась"
+    con = sqlite3.connect(str(db))
+    try:
+        assert digest() == chk, "контент индекса не идемпотентен"
+    finally:
+        con.close()
+
+    # свежесть: mtime-механика ловит каждый источник, включая каталоги
+    assert rx.staleness(db, src) == [], "свежая база сочтена протухшей"
+    t = time.time() + 20
+    os.utime(data / "pipeline.md", (t, t))
+    assert rx.staleness(db, src) == ["pipeline.md"], "файл не пойман"
+    assert rx.ensure_fresh(db, src) is True, "протухшее не пересобрано"
+    assert rx.staleness(db, src) == [] and \
+        rx.ensure_fresh(db, src) is False, "свежее пересобрано зря"
+    os.utime(jds / "jd1.txt", (t + 1, t + 1))
+    (reps / "notes.txt").write_text("x", encoding="utf-8")  # новый файл
+    assert set(rx.staleness(db, src)) == {"jds", "reports"}, \
+        "каталоги-источники не пойманы"
+    assert rx.ensure_fresh(db, src) is True
+
+    # чистый клон: пустой набор файлов — не падает, база со схемой
+    d2 = Path(tempfile.mkdtemp())
+    src2 = {n: d2 / n for n in src}
+    db2 = d2 / "index.db"
+    st0 = rx.rebuild(db2, src2)
+    assert st0 == {"jobs": 0, "jd_texts": 0, "events": 0, "reports": 0,
+                   "fts": st0["fts"]} and db2.exists(), st0
+    assert rx.staleness(db2, src2) == [] and \
+        rx.ensure_fresh(db2, src2) is False, "пустой канон клинит пересборку"
+    # источник, добавленный в SOURCES после сборки, замечен (в meta нет его
+    # mtime) — а сам отсутствующий файл протухшим не считается
+    src2b = dict(src2)
+    src2b["new.md"] = d2 / "nope.md"
+    assert rx.staleness(db2, src2b) == ["new.md"], \
+        "новый источник не замечен"
+    assert rx.rebuild(db2, src2b)["jobs"] == 0 and \
+        rx.staleness(db2, src2b) == [], "пустой источник клинит пересборку"
+
+    # CLI: пересборка + печать статистики (путь базы — tmp; источники CLI —
+    # боевой canon репо, поэтому проверяем форму, а не значения)
+    r = subprocess.run([sys.executable, str(BASE / "core" / "reindex.py"),
+                        "--db", str(db)], cwd=BASE, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace",
+                       timeout=120)
+    assert r.returncode == 0, f"CLI упал: {r.stderr.strip()[:120]}"
+    assert re.search(r"jobs=\d+ jd_texts=\d+ events=\d+ reports=\d+ "
+                     r"fts=(True|False)", r.stdout or ""), r.stdout
+
+    # гарды: личного и абсолютных путей в модуле нет (data/ — gitignored)
+    src_code = (BASE / "core" / "reindex.py").read_text(encoding="utf-8")
+    assert not audit_text("core/reindex.py", src_code), "личное в reindex.py"
+    assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src_code), \
+        "захардкожен путь с диском"
+    shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(d2, ignore_errors=True)
+    return True
+
+
+check("rebuild: мерж канона/идемпотентность/staleness/FTS-зонд/чистый клон",
+      t_reindex)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")
