@@ -91,6 +91,25 @@ git commit -m "engine: конфиг-каркас (политика коммит�
 
 ---
 
+### Task 2b: Усиление leak-аудита (по security-ревью)
+
+Порядок: исполняется сразу после Task 2, до Task 3. Источник: автоматическое security-ревью коммита Task 1 (3 × MEDIUM по самому реестру аудита) + Minor (d) из ревью Task 1.
+
+**Files:**
+- Modify: `validate.py` (PERSONAL_PATTERNS, AUDIT_EXTS → NOSCAN-механизм, t_no_personal; новая секция `t_audit_registry`)
+
+**Interfaces:**
+- Consumes: `tracked_files()` (Task 1).
+- Produces: `NOSCAN_SUFFIXES = {.png,.jpg,.jpeg,.gif,.ico,.woff,.woff2,.ttf,.eot,.otf,.webp,.pdf}`, `NOSCAN_FILES = {"dashboard/package-lock.json"}` (sha512-хеши); аудит — ВСЕ остальные tracked-файлы, чтение errors='replace'.
+- Produces: PERSONAL_PATTERNS += `("hh_cookie", r"hh_cookie['\"]?\s*[:=]\s*['\"]?\S{16,}")`, `("cookie_hdr", r"(?i)cookie:\s*\S{16,}")`, `("bearer", r"(?i)bearer\s+[A-Za-z0-9._-]{20,}")`, `("generic_secret", r"(?i)\b(secret|token|password|api_?key)\b\s*[:=]\s*['\"]?[A-Za-z0-9_+-]{24,}")`; phone → `r"(?:\+7|\b8)[\s\d().-]{10,}"`; resume_hex → `r"\b[0-9a-fA-F]{8,}\b"` (+ при легитимных 8+ hex в tracked-файлах — точечный `ALLOW_HEX` список с комментарием-обоснованием).
+- Produces: placeholder-allowlist — матч игнорируется, если строка содержит `EXAMPLE|PLACEHOLDER|ПРИМЕР|XXX` (константа `PLACEHOLDER_RE`).
+- Инвариант: ни один паттерн не матчит собственный исходник validate.py (конкатенации литералов при необходимости).
+
+- [ ] **Step 1: Секция t_audit_registry (падающая):** для каждой пары (паттерн, синтетическая утечка) — детект в tmp-файле (UTF-8): телефон `+7 9xx…` и `8 9xx…`, hex 38 нижний/верхний регистр, cookie:, Bearer, token:>24, hh_cookie; НЕ детектит: `+7 XXX XXX-XX-XX`, CSS `#2a78d6`, 7-символьный sha, `EXAMPLE_TOKEN_PLACEHOLDER`.
+- [ ] **Step 2: FAIL-прогон** → **Step 3: Реализация (реестр + NOSCAN + allowlist + самонесовпадение)** → **Step 4: Полный validate.py зелёный на реальном дереве (0 false positive)** → **Step 5: Коммит** `git add validate.py`
+
+---
+
 ### Task 3: events.py + locks.py
 
 **Files:**
