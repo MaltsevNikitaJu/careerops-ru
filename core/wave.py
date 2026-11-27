@@ -48,7 +48,10 @@ from engine.core.locks import ProfileLock  # noqa: E402
 GATE_RUNNER = BASE / "core" / "gate_runner.py"
 # gate_runner печатает этот маркер непосредственно перед запуском движка:
 # по нему волна отличает его собственные коды гейтов от кодов движка
-ENGINE_MARKER = "→ движок:"
+try:  # единый источник маркера — gate_runner (переименование атомарно)
+    from core.gate_runner import ENGINE_MARKER
+except ImportError:  # прямой запуск файла без пакета
+    ENGINE_MARKER = "→ движок:"
 
 
 def parse_pending(root: Path, host_filter: str) -> list[dict]:

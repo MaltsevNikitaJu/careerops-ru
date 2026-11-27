@@ -30,6 +30,9 @@ sys.path.insert(0, str(BASE))
 # Локальный движок (волна 4): hh_worker перенесён в engine/, внешний архив
 # job-hunt для откликов больше не нужен. Имя REBUILD — историческое.
 REBUILD = BASE / "engine" / "hh_worker.py"
+# маркер передачи движку: wave.py отличает «гейт отклонил» (код до движка)
+# от «движок вернул» — константа ЕДИНСТВЕННЫЙ источник, импортируется волной
+ENGINE_MARKER = "→ движок:"
 
 from lib.score_action import recommendation_for
 
@@ -132,7 +135,7 @@ def run(vid: str, letter: Path | None, live: bool) -> int:
     cmd = [sys.executable, str(REBUILD), vid]
     if not live:
         cmd.append("--dry")
-    print(f"→ движок: {'БОЙ' if live else 'DRY'} {' '.join(cmd[1:])}")
+    print(f"{ENGINE_MARKER} {'БОЙ' if live else 'DRY'} {' '.join(cmd[1:])}")
     r = subprocess.run(cmd, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=600)
     out = r.stdout.strip().splitlines()
