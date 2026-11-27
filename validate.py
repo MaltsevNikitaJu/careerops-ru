@@ -2040,7 +2040,7 @@ def t_reindex():
         jun = con.execute("SELECT title,score,status,posted,portal,tracker_num"
                           " FROM jobs WHERE job_key='hh:111111'").fetchone()
         assert jun == ("Junior Frontend", 3.4, "pending", "2026-11-25",
-                       "hh.ru", ""), jun
+                       "hh", ""), jun
         rb_url = "https://www.rabota.ru/vacancy/5447601"
         rb_key = hashlib.sha1(rb_url.encode("utf-8")).hexdigest()[:16]
         rb = con.execute("SELECT url,company,salary,hh_id,status FROM jobs "
@@ -2148,6 +2148,169 @@ def t_reindex():
 
 check("rebuild: мерж канона/идемпотентность/staleness/FTS-зонд/чистый клон",
       t_reindex)
+
+# Секция Task 2 (sqlite-index): ленивая свежесть в API + dist-раздача.
+# Боевой data/index.db не трогаем — всё на tmp-фикстурах; реальный прогон
+# на боевых данных — смоук python core/dashboard_api.py (Task 3/контроллер).
+print("=== 40. SQLite-индекс: API-ленивость + dist-раздача ===")
+
+
+def t_index_api():
+    import os
+    import shutil
+    import sqlite3
+    import tempfile
+    import time
+    from core import reindex as rx
+    from core import dashboard_api as api
+
+    # --- ensure_fresh: True при протухшем / False при свежем (tmp) ---
+    d = Path(tempfile.mkdtemp())
+    data = d / "data"
+    data.mkdir()
+    # unchecked только из ## Pending (контракт store.Pipeline): 222222 —
+    # инбокс, 999999 вне Pending — мусор, не берём; дубль номера отчёта
+    # («- копия.md») не должен валить PK reports (ревью Task 1)
+    (data / "pipeline.md").write_text(
+        "# Инбокс вакансий\n\n## Pending\n\n"
+        "- [ ] https://hh.ru/vacancy/222222 | - | QA | - | - |"
+        " posted: 2026-11-26\n"
+        "\n## Processed\n\n"
+        "- [ ] https://hh.ru/vacancy/999999 | X | вне Pending | - | - |\n",
+        encoding="utf-8")
+    src = {n: data / n for n in ("pipeline.md", "scan-history.tsv",
+                                 "triage-log.tsv", "liveness-checks.tsv",
+                                 "applications.md", "status-log.tsv")}
+    src["reports"] = d / "reports"
+    src["reports"].mkdir()
+    src["jds"] = d / "jds"
+    src["jds"].mkdir()
+    rep_body = ("**Date:** 2026-11-26 · **URL:**"
+                " https://hh.ru/vacancy/333333\n"
+                "**Score: 4.1/5** · **Decision: apply**\n\n"
+                "## Machine Summary\n```yaml\nscore: 4.1\ndecision: apply\n"
+                "legitimacy: high_confidence\n```\n")
+    (src["reports"] / "002-demo-2026-11-26.md").write_text(
+        rep_body, encoding="utf-8")
+    (src["reports"] / "002-demo-2026-11-26 - копия.md").write_text(
+        rep_body, encoding="utf-8")
+    db = d / "index.db"
+    assert rx.ensure_fresh(db, src) is True, "нет базы — обязана собрать"
+    assert rx.ensure_fresh(db, src) is False, "свежий индекс пересобран зря"
+    t = time.time() + 20
+    os.utime(data / "pipeline.md", (t, t))
+    assert rx.ensure_fresh(db, src) is True, "протухшее не пересобрано"
+    assert rx.ensure_fresh(db, src) is False, "после сборки снова протухло"
+    # мусорная (не 0-байтная) база — «всё протухло», а не трейсбек
+    garbage = d / "garbage.db"
+    garbage.write_bytes(b"definitely not a sqlite database file......")
+    assert set(rx.staleness(garbage, src)) == set(src), \
+        "мусорная база не признана протухшей"
+
+    # --- /api/index/stats: счётчики из meta собранного индекса ---
+    st = api.index_stats(db)
+    assert st["jobs"] == 2 and st["jd_texts"] == 0 and st["reports"] == 1 \
+        and st["build_stamp"] and isinstance(st["fts"], bool), st
+    # jobs: 222222 (Pending) + 333333 (отчёт); 999999 вне Pending не взят;
+    # отчёт-дубль дедупнут по num; портал — каноничный ключ (без .ru/www)
+    con = sqlite3.connect(str(db))
+    try:
+        keys = {r[0] for r in con.execute("SELECT job_key FROM jobs")}
+        portal = con.execute("SELECT portal FROM jobs WHERE"
+                             " job_key='hh:222222'").fetchone()
+    finally:
+        con.close()
+    assert keys == {"hh:222222", "hh:333333"}, keys
+    assert portal == ("hh",), portal
+    assert "/api/index/stats" in api.build_routes(), "нет роута статистики"
+
+    # --- обработчик: ensure_fresh перед /api/* и на старте; dist-гейт.
+    # Боевой index.db не трогаем: ensure_fresh подменён счётчиком, dist —
+    # tmp (Handler.__new__ без сокета; send-методы подменены).
+    calls = []
+    orig_fresh = rx.ensure_fresh
+    rx.ensure_fresh = lambda *a, **k: calls.append(1) or False
+    dist = d / "dist"
+    orig_dist = api.DIST
+    api.DIST = dist
+    try:
+        h = api.Handler.__new__(api.Handler)
+        got = []
+        h._send = lambda code, obj: got.append(("json", code, obj))
+        h._send_file = lambda code, body, ctype: got.append(
+            ("file", code, body, ctype))
+        h.path = "/api/overview"
+        h.do_GET()
+        assert calls and got[-1][0] == "json" and got[-1][1] == 200, \
+            "перед /api/* нет ensure_fresh либо нет ответа"
+        # dist не собран: «/» — прежний 404 + подсказка сборки
+        h.path = "/"
+        h.do_GET()
+        e = got[-1]
+        assert e[0] == "json" and e[1] == 404 and \
+            "npm run build" in e[2].get("hint", "") and \
+            "нет роута" in e[2]["error"], e
+        # dist собран: index.html и статика с типами по расширению
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+        (dist / "assets" / "app.js").write_text("1", encoding="utf-8")
+        (dist / "assets" / "s.css").write_text("b{}", encoding="utf-8")
+        h.path = "/"
+        h.do_GET()
+        e = got[-1]
+        assert e[0] == "file" and e[1] == 200 and \
+            e[2] == b"<html>ok</html>" and e[3].startswith("text/html"), e
+        h.path = "/assets/app.js"
+        h.do_GET()
+        assert got[-1][0] == "file" and "javascript" in got[-1][3], got[-1]
+        h.path = "/assets/s.css"
+        h.do_GET()
+        assert got[-1][3].startswith("text/css"), got[-1]
+        # path-traversal: наружу dist не выходим (прямые вызовы + обработчик)
+        (d / "secret.txt").write_text("x", encoding="utf-8")
+        for bad in ("/../secret.txt", "/..%2Fsecret.txt",
+                    "/assets/../secret.txt", "/..%5csecret.txt",
+                    "/C:/win.ini", "/nope.js"):
+            assert api.static_response(bad, dist)[0] == 404, \
+                f"{bad} прошёл гейт static_response"
+            h.path = bad
+            h.do_GET()
+            assert got[-1][0] == "json" and got[-1][1] == 404, \
+                f"{bad} прошёл гейт обработчика: {got[-1]}"
+    finally:
+        rx.ensure_fresh = orig_fresh
+        api.DIST = orig_dist
+    shutil.rmtree(d, ignore_errors=True)
+
+    # --- код-гарды: личное/абсолютные пути/унификация/свежесть/WinError 5
+    src_code = (BASE / "core" / "dashboard_api.py").read_text(encoding="utf-8")
+    assert not audit_text("core/dashboard_api.py", src_code), \
+        "личное в dashboard_api.py"
+    assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src_code), \
+        "захардкожен путь с диском"
+    assert "reindex.parse_report" in src_code and \
+        "## Machine Summary" not in src_code, \
+        "парсер отчётов не унифицирован"
+    assert "_ensure_index()" in src_code.split("def main", 1)[1] and \
+        "reindex.ensure_fresh()" in src_code, "нет свежести индекса"
+    # ревью Task 1, п.1: пересборки сериализованы локом, sqlite-соединение
+    # не живёт дольше запроса, os.replace-WinError 5 деградирует в warning
+    # (ретрай + пометка в ответе), а не роняет API
+    assert "_FRESH_LOCK" in src_code and "threading.Lock()" in src_code, \
+        "пересборки индекса не сериализованы"
+    assert "PermissionError" in src_code and "index_warning" in src_code, \
+        "нет деградации WinError 5"
+    dg = src_code[src_code.index("def do_GET"):src_code.index("def _send")]
+    assert "_ensure_index()" in dg, "нет свежести перед /api/*"
+    ins = src_code[src_code.index("def index_stats"):src_code.index(
+        "def _dist_file")]
+    assert ins.count("con.close()") >= 1 and "finally:" in ins, \
+        "sqlite-соединение живёт дольше вызова"
+    return True
+
+
+check("ensure_fresh/dist-гейт/статика/index-stats/унификация парсера",
+      t_index_api)
 
 print()
 if FAILS:

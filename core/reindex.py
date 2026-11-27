@@ -13,8 +13,11 @@
                      статус скана (последняя строка URL — файлы
                      append-only, OBSERVATIONAL-дубли не ведут к дублям
                      строк индекса);
-  pipeline.md      — posted/salary инбокса + вакансии вне scan-history
-                     (статус pending/processed по чекбоксу);
+  pipeline.md      — posted/salary инбокса (unchecked — только секция
+                     ## Pending, как store.Pipeline) + вакансии вне
+                     scan-history (статус pending/processed по чекбоксу);
+                     портал — каноничный ключ (hh/rabota/hirehi/habr/
+                     vakradar/dreamjob, без www/.ru);
   triage-log.tsv   — score триажа (если отчёта нет);
   reports/*.md     — score/decision из Machine Summary (канон оценки),
                      posted, ссылка на JD;
@@ -106,20 +109,48 @@ def _ph(v: str) -> str:
     return "" if v.strip() == _PLACEHOLDER else v.strip()
 
 
+# каноничные ключи порталов (как в scan-history; без www/.ru)
+_PORTALS = ("hh", "rabota", "hirehi", "habr", "vakradar", "dreamjob")
+
+
+def _portal(name: str) -> str:
+    """Хост/имя портала → каноничный ключ (www.rabota.ru → rabota).
+
+    Неизвестный борд проходит как есть (без www) — данные не теряем.
+    """
+    n = (name or "").strip().lower().removeprefix("www.").removeprefix("m.")
+    first = n.split(".")[0]
+    return first if first in _PORTALS else n
+
+
 # ---------- парсеры канона (контракты форматов — как у врайтеров) ----------
 
 def _pipeline_rows(path: Path) -> list[dict]:
-    """Инбокс: '- [ ]/[x] url | company | title | loc | comp | posted:...'."""
+    """Инбокс: '- [ ]/[x] url | company | title | loc | comp | posted:...'.
+
+    Unchecked — ТОЛЬКО из секции ## Pending (контракт store.Pipeline:
+    '- [ ]' вне её инбоксом не считается); checked берём отовсюду —
+    это история обработанного (posted/salary/статус processed).
+    """
     if not path.exists():
         return []
     out = []
-    for m in re.finditer(r"^- \[([ xX])\]\s*(.+)$", path.read_text(
-            encoding="utf-8"), re.M):
+    in_pend = False
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        if ln.startswith("## "):
+            in_pend = "Pending" in ln
+            continue
+        m = re.match(r"- \[([ xX])\]\s*(.+)$", ln)
+        if not m:
+            continue
+        done = m.group(1).lower() == "x"
+        if not done and not in_pend:
+            continue
         parts = [p.strip() for p in m.group(2).split("|")]
         url = parts[0].split()[0] if parts[0].split() else ""
         if not url:
             continue
-        row = {"url": url, "done": m.group(1).lower() == "x",
+        row = {"url": url, "done": done,
                "company": _ph(parts[1] if len(parts) > 1 else ""),
                "title": _ph(parts[2] if len(parts) > 2 else ""),
                "salary": _ph(parts[4] if len(parts) > 4 else ""),
@@ -150,41 +181,54 @@ def _triage_rows(path: Path) -> list[dict]:
     return out
 
 
+_MS_RE = re.compile(r"## Machine Summary\s*```yaml\s*(.+?)```", re.S)
+
+
+def parse_report(path: Path) -> dict | None:
+    """Разбор одного отчёта — ОБЩИЙ парсер (индекс + дашборд).
+
+    Machine Summary — канон score/decision (score нормализуется во float,
+    «4.6/5» → 4.6); «summary» — все yaml-поля блока строками (дашборд
+    сам решает, что флотить). Шапка: URL/Posted/JD-архив. None — блока
+    Machine Summary нет (файл не отчёт).
+    """
+    txt = path.read_text(encoding="utf-8")
+    m = _MS_RE.search(txt)
+    if not m:
+        return None
+    summary: dict[str, str] = {}
+    for ln in m.group(1).splitlines():
+        kv = re.match(r"(\w+):\s*(.+)", ln.strip())
+        if kv:
+            summary[kv.group(1)] = kv.group(2).strip().strip('"')
+    head = path.stem.split("-", 2)
+    score = None
+    if "score" in summary:
+        try:
+            score = float(summary["score"].split("/")[0])
+        except ValueError:
+            pass
+    url = re.search(r"\*\*URL:\*\*\s*(\S+)", txt)
+    posted = re.search(r"\*\*Posted:\*\*\s*(\S+)", txt)
+    jd = re.search(r"\*\*JD-архив:\*\*\s*jds/(\S+)", txt)
+    return {"num": head[0], "slug": head[1] if len(head) > 2 else "",
+            "date": head[-1][:10], "file": path.name, "score": score,
+            "decision": summary.get("decision", ""),
+            "url": url.group(1) if url else "",
+            "posted": posted.group(1) if posted else "",
+            "jd": jd.group(1) if jd else "", "summary": summary}
+
+
 def _report_rows(reports_dir: Path) -> list[dict]:
-    """NNN-slug-YYYY-MM-DD.md: Machine Summary (канон score/decision)."""
+    """NNN-slug-YYYY-MM-DD.md через parse_report (канон Machine Summary)."""
     if not reports_dir.is_dir():
         return []
     out = []
     for f in sorted(reports_dir.glob("*.md")):
-        txt = f.read_text(encoding="utf-8")
-        m = re.search(r"## Machine Summary\s*```yaml\s*(.+?)```", txt, re.S)
-        if not m:
-            continue
-        head = f.stem.split("-", 2)
-        if len(head) < 3:
-            continue
-        score = None
-        decision = ""
-        for ln in m.group(1).splitlines():
-            kv = re.match(r"(\w+):\s*(.+)", ln.strip())
-            if not kv:
-                continue
-            if kv.group(1) == "score":
-                try:
-                    score = float(kv.group(2).strip().strip('"')
-                                  .split("/")[0])
-                except ValueError:
-                    pass
-            elif kv.group(1) == "decision":
-                decision = kv.group(2).strip().strip('"')
-        url = re.search(r"\*\*URL:\*\*\s*(\S+)", txt)
-        posted = re.search(r"\*\*Posted:\*\*\s*(\S+)", txt)
-        jd = re.search(r"\*\*JD-архив:\*\*\s*jds/(\S+)", txt)
-        out.append({"num": head[0], "slug": head[1], "date": head[2][:10],
-                    "file": f.name, "score": score, "decision": decision,
-                    "url": url.group(1) if url else "",
-                    "posted": posted.group(1) if posted else "",
-                    "jd": jd.group(1) if jd else ""})
+        r = parse_report(f)
+        if r is None or len(f.stem.split("-", 2)) < 3:
+            continue  # не отчёт либо имя не по канону NNN-slug-DATE
+        out.append(r)
     return out
 
 
@@ -247,7 +291,7 @@ def _collect(sources: dict[str, Path]):
         if not url:
             continue
         j = slot(url)
-        fill(j, portal=_cell(r.get("portal") or ""),
+        fill(j, portal=_portal(_cell(r.get("portal") or "")),
              title=_cell(r.get("title") or ""),
              company=_cell(r.get("company") or ""))
         fs = _cell(r.get("first_seen") or "")
@@ -264,7 +308,7 @@ def _collect(sources: dict[str, Path]):
              status="processed" if r["done"] else "pending")
         if not j["portal"]:
             hm = _HOST_RE.match(r["url"] or "")
-            fill(j, portal=hm.group(1) if hm else "")
+            fill(j, portal=_portal(hm.group(1)) if hm else "")
 
     for r in _triage_rows(sources["triage-log.tsv"]):
         j = slot(r["url"])
@@ -275,7 +319,11 @@ def _collect(sources: dict[str, Path]):
     jds: dict[str, str] = {}
     rep_index: dict[str, str] = {}
     reports: list[tuple] = []
+    seen_nums: set[str] = set()
     for r in _report_rows(sources["reports"]):
+        if r["num"] in seen_nums:
+            continue  # дубль номера («... - копия.md») не валит PK reports
+        seen_nums.add(r["num"])
         key = ""
         if r["url"]:
             key = slot(r["url"])["job_key"]
@@ -410,13 +458,14 @@ def staleness(db_path: Path = DB_PATH,
     src = sources or SOURCES
     if not Path(db_path).exists():
         return [n for n, p in src.items() if p.exists()]
-    con = sqlite3.connect(str(db_path))
     try:
-        rows = dict(con.execute("SELECT key, value FROM meta"))
-    except sqlite3.OperationalError:  # без схемы — всё под подозрением
-        return list(src)
-    finally:
-        con.close()
+        con = sqlite3.connect(str(db_path))
+        try:
+            rows = dict(con.execute("SELECT key, value FROM meta"))
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:  # без схемы/мусорная база — всё под
+        return list(src)            # подозрением: пересборка починит
     out = []
     for name, p in src.items():
         saved = rows.get(f"mtime:{name}")
