@@ -947,7 +947,7 @@ def t_engine_bootstrap():
     assert bs.PROFILE_HH == bs.ROOT / "profiles" / "browser-profile-hh"
     assert bs.PROFILE_RABOTA == bs.ROOT / "profiles" / "browser-profile-rabota"
     assert bs.PROFILE_HIREHI == bs.ROOT / "profiles" / "browser-profile-hirehi"
-    assert bs.PROFILE_SCAN == bs.ROOT / "profiles" / "browser-profile-scan"
+    assert bs.PROFILE_SCAN == bs.ROOT / "profiles" / "scan"
     assert bs.EVENTS_PATH == bs.ROOT / "data" / "events.jsonl"
     assert bs.SCREENSHOTS == bs.ROOT / "output" / "screenshots"
     src = (BASE / "engine" / "core" / "bootstrap.py").read_text(encoding="utf-8")
