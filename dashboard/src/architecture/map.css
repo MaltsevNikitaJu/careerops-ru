@@ -1,0 +1,243 @@
+/* map.css — стили страницы «Карта архитектуры». Живёт в токенах theme.css. */
+
+/* ── узкие экраны ───────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+  .am-app .topbar { flex-wrap: wrap; row-gap: 8px; }
+  .am-app .topbar .sub { display: none; }
+  .am-app .topbar h1 { font-size: 16px; }
+}
+
+/* ── верхняя панель ─────────────────────────────────────────────────────── */
+.am-back {
+  color: var(--text-secondary); font-size: 13px; text-decoration: none;
+  border: 1px solid var(--border); background: var(--surface-1);
+  border-radius: 8px; padding: 4px 10px;
+}
+.am-back:hover { color: var(--text-primary); }
+.am-tabs { display: flex; gap: 4px; margin-right: 8px; }
+.am-tab {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 8px; padding: 5px 12px;
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.am-tab:hover { color: var(--text-primary); }
+.am-tab.am-on {
+  color: var(--text-primary); background: var(--series-1-wash);
+  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+}
+
+/* ── бейджи ─────────────────────────────────────────────────────────────── */
+.am-badge {
+  font-size: 10.5px; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-secondary);
+  background: var(--surface-1); white-space: nowrap;
+}
+.am-badge.tone-good { color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+.am-badge.tone-info { color: var(--series-1);
+  border-color: color-mix(in srgb, var(--series-1) 40%, transparent); }
+.am-badge.tone-warn { color: var(--warn-ink);
+  border-color: color-mix(in srgb, var(--warn-ink) 40%, transparent); }
+.am-badge.tone-muted { color: var(--text-muted); }
+i.am-lg-dot, .am-dot { }
+.am-dot.tone-good { fill: var(--good); }
+.am-dot.tone-info { fill: var(--series-1); }
+.am-dot.tone-warn { fill: var(--warn-ink); }
+.am-dot.tone-muted { fill: var(--text-muted); }
+
+/* ── чипы циклов ────────────────────────────────────────────────────────── */
+.am-cycles {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin-bottom: 12px;
+}
+.am-cycles-label { color: var(--text-muted); font-size: 12px; }
+.am-cycle-chip {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 999px; padding: 4px 13px;
+  font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.am-cycle-chip:hover { color: var(--text-primary); }
+.am-cycle-chip.am-on {
+  color: var(--text-primary); background: var(--series-1-wash);
+  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+}
+.am-cycle-desc {
+  flex-basis: 100%; font-size: 12px; color: var(--text-secondary);
+  margin: 0 0 2px;
+}
+
+/* ── раскладка: полотно + панель ────────────────────────────────────────── */
+.am-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px; align-items: start;
+}
+@media (max-width: 1100px) { .am-layout { grid-template-columns: 1fr; } }
+.am-canvas { min-width: 0; }
+.am-scroll {
+  overflow-x: auto; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-1); padding: 6px 6px 2px;
+}
+.am-svg { display: block; height: auto; }
+
+/* ── ряды и рейл ────────────────────────────────────────────────────────── */
+.am-rail {
+  font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  fill: var(--text-muted);
+}
+.am-row-title { font-size: 11px; fill: var(--text-secondary); }
+.am-ext-band {
+  fill: color-mix(in srgb, var(--warn-ink) 4%, transparent);
+  stroke: color-mix(in srgb, var(--warn-ink) 30%, transparent);
+  stroke-dasharray: 6 5;
+}
+
+/* ── узлы ───────────────────────────────────────────────────────────────── */
+.am-node { cursor: pointer; outline: none; }
+.am-node .am-node-box { fill: var(--surface-1); stroke: var(--border);
+  stroke-width: 1; }
+.am-node .am-node-accent { fill: var(--series-1); }
+.am-node.am-k-store .am-node-box {
+  fill: var(--series-1-wash); stroke: color-mix(in srgb, var(--series-1) 25%, var(--border));
+}
+.am-node.am-k-external .am-node-box {
+  stroke: var(--warn-ink); stroke-dasharray: 5 3;
+  fill: color-mix(in srgb, var(--warn-ink) 3%, var(--surface-1));
+}
+.am-node.am-st-off { opacity: 0.5; }
+.am-node.am-st-off .am-node-title,
+.am-node.am-st-off .am-node-store { fill: var(--text-muted); }
+.am-node-title {
+  font-size: 12.5px; font-weight: 600; fill: var(--text-primary);
+  text-anchor: middle;
+}
+.am-node-mono {
+  font: 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  fill: var(--text-muted); text-anchor: middle;
+}
+.am-node-store {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  fill: var(--text-secondary); text-anchor: middle;
+}
+.am-node:hover .am-node-box,
+.am-node:focus-visible .am-node-box { stroke: var(--series-1); stroke-width: 1.6; }
+.am-node.am-sel .am-node-box {
+  stroke: var(--series-1); stroke-width: 2;
+}
+.am-node.am-dim, .am-edge.am-dim { opacity: 0.15; }
+.am-node, .am-edge { transition: opacity 0.25s ease; }
+
+/* ── рёбра ──────────────────────────────────────────────────────────────── */
+.am-edge path { fill: none; stroke: var(--axis); stroke-width: 1.4; }
+.am-edge.am-e-control path { stroke: var(--text-muted); stroke-dasharray: 4 4; }
+.am-edge.am-e-external path { stroke: var(--warn-ink); stroke-dasharray: 5 4; }
+.am-edge.am-hl path { stroke: var(--series-1); stroke-width: 2; }
+.am-arrow.data { fill: var(--axis); }
+.am-arrow.ctrl { fill: var(--text-muted); }
+.am-arrow.ext { fill: var(--warn-ink); }
+.am-edge-label {
+  font: 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  fill: var(--text-muted); text-anchor: middle;
+  paint-order: stroke; stroke: var(--surface-1); stroke-width: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .am-edge.am-cycle path {
+    stroke: var(--series-1); stroke-width: 2; stroke-dasharray: 7 5;
+    animation: am-flow 0.9s linear infinite;
+  }
+  @keyframes am-flow { to { stroke-dashoffset: -12; } }
+}
+
+/* ── легенда ────────────────────────────────────────────────────────────── */
+.am-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  margin-top: 10px; font-size: 11.5px; color: var(--text-secondary);
+}
+.am-lg i {
+  display: inline-block; width: 14px; height: 10px; border-radius: 3px;
+  margin-right: 5px; vertical-align: -1px; background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+.am-lg i.am-lg-store { background: var(--series-1-wash);
+  border-color: color-mix(in srgb, var(--series-1) 25%, var(--border)); }
+.am-lg i.am-lg-ext { border: 1px dashed var(--warn-ink); }
+.am-lg i.am-lg-board { border-radius: 999px; }
+.am-lg i.am-lg-module { border-left: 3px solid var(--series-1); }
+.am-lg i.am-lg-dot {
+  width: 7px; height: 7px; border-radius: 999px; border: none; margin-right: 6px;
+}
+.am-lg i.am-lg-dot.tone-good { background: var(--good); }
+.am-lg i.am-lg-dot.tone-info { background: var(--series-1); }
+.am-lg i.am-lg-dot.tone-warn { background: var(--warn-ink); }
+.am-lg i.am-lg-dot.tone-muted { background: var(--text-muted); }
+.am-lg i.am-lg-e {
+  width: 20px; height: 0; border-radius: 0; border: none;
+  border-top: 1.6px solid var(--axis); margin-right: 6px;
+}
+.am-lg i.am-lg-e.ctrl { border-top-style: dashed; border-top-color: var(--text-muted); }
+.am-lg i.am-lg-e.ext { border-top-style: dashed; border-top-color: var(--warn-ink); }
+.am-lg-sep { width: 1px; height: 14px; background: var(--grid); }
+
+/* ── панель деталей ─────────────────────────────────────────────────────── */
+.am-side { position: sticky; top: 12px; }
+.am-details {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 12px; padding: 14px 16px; font-size: 12.5px;
+}
+.am-dt-title { font-size: 15px; font-weight: 600; }
+.am-dt-mono {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-muted); margin: 2px 0 8px;
+}
+.am-dt-badges { display: flex; gap: 6px; margin-bottom: 10px; }
+.am-dt-desc { color: var(--text-secondary); line-height: 1.55; margin: 0 0 10px; }
+.am-dt-sec { font-size: 11.5px; font-weight: 600; color: var(--text-primary);
+  margin: 10px 0 4px; }
+.am-mono-list {
+  margin: 0; padding-left: 2px; list-style: none;
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-secondary);
+}
+.am-mono-list li { margin: 2px 0; }
+.am-dt-seams { display: flex; flex-wrap: wrap; gap: 6px; }
+.am-seam-chip {
+  border: 1px solid color-mix(in srgb, var(--warn-ink) 40%, transparent);
+  color: var(--warn-ink); background: transparent; border-radius: 8px;
+  padding: 3px 9px; font: inherit; font-size: 11px; cursor: pointer;
+}
+.am-seam-chip:hover { background: color-mix(in srgb, var(--warn-ink) 8%, transparent); }
+.am-details-empty { color: var(--text-secondary); }
+
+/* ── дорожная карта ─────────────────────────────────────────────────────── */
+.am-roadmap { max-width: 860px; }
+.am-h2 { font-size: 14px; font-weight: 600; margin: 18px 0 2px; }
+.am-sub { color: var(--text-muted); font-size: 12px; margin: 0 0 10px; }
+.am-seam {
+  border-left: 3px solid var(--warn-ink); border-radius: 0 10px 10px 0;
+  background: var(--surface-1); padding: 9px 14px; margin: 0 0 8px;
+  transition: box-shadow 0.2s ease;
+}
+.am-seam-focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn-ink) 35%, transparent); }
+.am-seam-title { font-weight: 600; font-size: 13px; }
+.am-seam p { margin: 3px 0 0; font-size: 12.5px; color: var(--text-secondary);
+  line-height: 1.55; }
+.am-rm-group { margin: 0 0 14px; }
+.am-rm-group-title { margin-bottom: 6px; }
+.am-rm-item {
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-1); padding: 10px 13px; margin: 0 0 8px;
+}
+.am-rm-item-title { font-weight: 600; font-size: 13px; }
+.am-rm-item-desc { margin: 3px 0 0; font-size: 12.5px;
+  color: var(--text-secondary); line-height: 1.55; }
+.am-rm-seam { display: inline-block; margin-top: 6px; font-size: 11.5px;
+  color: var(--warn-ink); text-decoration: none; }
+.am-rm-seam:hover { text-decoration: underline; }
+.am-decisions { margin: 0; padding: 0; list-style: none; }
+.am-decisions li {
+  font-size: 12.5px; color: var(--text-secondary); margin: 0 0 8px;
+  line-height: 1.55;
+}
+.am-dec-date {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-muted); margin-right: 8px;
+}

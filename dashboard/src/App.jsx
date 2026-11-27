@@ -4,6 +4,17 @@ import {
   Tooltip, Cell, AreaChart, Area, ReferenceLine, LabelList,
 } from 'recharts'
 import { useApi } from './api.js'
+import ArchitectureMap from './architecture/ArchitectureMap.jsx'
+
+function useHashRoute() {
+  const [h, setH] = React.useState(() => window.location.hash)
+  React.useEffect(() => {
+    const f = () => setH(window.location.hash)
+    window.addEventListener('hashchange', f)
+    return () => window.removeEventListener('hashchange', f)
+  }, [])
+  return h
+}
 
 const STAGES = [
   ['evaluated', 'оценено'],
@@ -206,7 +217,7 @@ function TableCard({ title, sub, head, rows, empty }) {
   )
 }
 
-export default function App() {
+function Monitor() {
   const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
     '/api/scores', '/api/ghosts', '/api/followups', '/api/events'])
   const [theme, setTheme] = React.useState(() =>
@@ -227,6 +238,9 @@ export default function App() {
         <span className="sub">ADVISORY ONLY — числа для решений,
           не приказы</span>
         <span className="spacer" />
+        <a className="theme-btn" href="#/arch"
+          style={{ textDecoration: 'none', display: 'inline-block' }}>
+          Карта архитектуры</a>
         <button className="theme-btn" onClick={() =>
           setTheme(theme === 'dark' ? 'light' : 'dark')}>
           {theme === 'dark' ? 'Светлая' : 'Тёмная'}
@@ -299,4 +313,10 @@ export default function App() {
       </footer>
     </div>
   )
+}
+
+export default function App() {
+  const route = useHashRoute()
+  if (route.startsWith('#/arch')) return <ArchitectureMap />
+  return <Monitor />
 }

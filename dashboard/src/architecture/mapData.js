@@ -1,0 +1,346 @@
+// ============================================================================
+// mapData.js — ЕДИНСТВЕННЫЙ источник правды страницы «Карта архитектуры».
+// Здесь живёт всё содержимое: блоки, потоки, циклы, швы, дорожная карта,
+// журнал решений. Обновляем руками по ходу стратегических сессий.
+// Страница читает только этот файл. Версию поднимаем при каждой правке.
+// ============================================================================
+
+export const META = {
+  version: 1,
+  updated: '2026-11-27',
+  note: 'Карта отражает состояние «как есть». Не коммитится до готовности.',
+}
+
+// ---- Слои (ряды схемы). order = сверху вниз -------------------------------
+export const LAYERS = [
+  { id: 'src', rail: 'БОРДЫ', title: 'Внешние источники' },
+  { id: 'L1', rail: 'L1', title: 'Ингест' },
+  { id: 'L2', rail: 'L2', title: 'Liveness и ghost-детект' },
+  { id: 'L3', rail: 'L3', title: 'Оценка (LLM-режимы)' },
+  { id: 'L4', rail: 'L4', title: 'Гейты' },
+  { id: 'EXT', rail: 'EXT', title: 'Внешняя зона — движок откликов (job-hunt)' },
+  { id: 'L5', rail: 'L5', title: 'Трекер' },
+  { id: 'L6', rail: 'L6', title: 'Наблюдение' },
+  { id: 'CV', rail: 'CV', title: 'CV-контур' },
+  { id: 'AN', rail: 'AN', title: 'Аналитика' },
+  { id: 'MON', rail: 'MON', title: 'Монитор' },
+]
+
+// ---- Состояния -------------------------------------------------------------
+export const STATES = {
+  live: { label: 'живой', tone: 'good' },       // работает сейчас
+  ready: { label: 'готов', tone: 'info' },      // построен, ждёт своего такта
+  off: { label: 'выключен', tone: 'muted' },    // сознательно отключён
+  external: { label: 'внешний', tone: 'warn' }, // живёт вне репо
+  wait: { label: 'ждёт', tone: 'warn' },        // механизм готов, не подключён
+}
+
+// ---- Узлы ------------------------------------------------------------------
+// kind: board | module | store | external
+// row: id слоя; desc — что делает; files — реальные пути (для панели)
+// writes/reads — данные; questions — открытые вопросы; seams — связи с швами
+export const NODES = [
+  // БОРДЫ
+  { id: 'hh', row: 'src', kind: 'board', title: 'hh.ru', mono: 'RSS ×4 запроса',
+    state: 'live',
+    desc: 'Главный борд. API закрыт с 15.12.2025, читаем RSS-ленту поиска: frontend vue / typescript / bitrix php / fullstack удаленно.',
+    files: ['providers/hh.py'] },
+  { id: 'rabota', row: 'src', kind: 'board', title: 'rabota.ru', mono: 'api-web',
+    state: 'live',
+    desc: 'Прямой requests без браузера: search_with_similar + x-token. Поле salary_title, response≠null → флаг already_responded.',
+    files: ['providers/rabota.py'] },
+  { id: 'hirehi', row: 'src', kind: 'board', title: 'hirehi', mono: 'публичный API',
+    state: 'live',
+    desc: 'Домен .ru, прямой requests. Liveness через api/jobs status:active.' },
+  { id: 'habr', row: 'src', kind: 'board', title: 'Хабр.Карьера', mono: 'SSR',
+    state: 'live',
+    desc: 'SSR-страницы career.habr.com/vacancies: 16 карточек/стр. predicted-salary отличаем от объявленной.' },
+  { id: 'vakradar', row: 'src', kind: 'board', title: 'vakradar', mono: 'браузер',
+    state: 'live',
+    desc: 'Анти-бот JS-challenge проходится кнопкой «Продолжить» → 29–88 карточек с hh_id (зеркало hh).' },
+  { id: 'dreamjob', row: 'src', kind: 'board', title: 'dreamjob', mono: 'hh-зеркало',
+    state: 'off',
+    desc: 'Разведан: span.pressence_counter data-id = hh_id. Выключен: без фильтров выдача нерелевантная (продавцы, билайн). Включим после подбора параметров.' },
+
+  // L1 ИНГЕСТ
+  { id: 'providers', row: 'L1', kind: 'module', title: 'Провайдеры', mono: 'providers/*.py',
+    state: 'live',
+    desc: 'Реестр PORTALS (алфавитный, pkgutil). Каждый провайдер нормализует выдачу в единый Job-контракт. dreamjob закрыт enabled-гейтом.',
+    files: ['providers/__init__.py', 'providers/hh.py', 'providers/rabota.py', 'providers/hirehi.py', 'providers/habr.py', 'providers/vakradar.py', 'providers/dreamjob.py'],
+    writes: ['Job-поток → scan'] },
+  { id: 'scan', row: 'L1', kind: 'module', title: 'Сканер', mono: 'core/scan.py',
+    state: 'live',
+    desc: 'Сердце ингеста: blacklist-маски → дедуп hh:{id} глобальный (зеркала схлопываются) + SimHash (fingerprint.py) → запись в инбокс и историю.',
+    files: ['core/scan.py', 'core/fingerprint.py', 'core/job.py'],
+    writes: ['pipeline.md', 'scan-history.tsv'], reads: ['blacklist.md'] },
+  { id: 'pipeline', row: 'L1', kind: 'store', title: 'pipeline.md', mono: 'data/pipeline.md',
+    state: 'live',
+    desc: 'Инбокс: секции Pending / Processed, ~620 вакансий ждут. Строки тонкие: компания и зарплата часто «-» — полная информация появляется только после оценки.',
+    seams: ['s-thin'] },
+  { id: 'scanhist', row: 'L1', kind: 'store', title: 'scan-history.tsv', mono: 'data/scan-history.tsv',
+    state: 'live',
+    desc: 'Append-only история сканов: 863 строки, статусы добавления, OBSERVATIONAL-пометки. Питает ghost-детект и графики ингеста.' },
+
+  // L2 LIVENESS
+  { id: 'liveness', row: 'L2', kind: 'module', title: 'Liveness-свип', mono: 'core/check_liveness.py',
+    state: 'live',
+    desc: 'Каскад classify_html: 404/410 → expired; 403/бот-стена → uncertain (не «закрыто»!); HARD по h1, SOFT по телу с клаузным гвардом «до/после/если/когда». JS-словари вырезаются — грабля hh «неактуальные» в i18n. Зонды без браузера: hirehi-API, hh/rabota/habr SSR.',
+    files: ['core/check_liveness.py', 'core/liveness.py'],
+    writes: ['liveness-checks.tsv (newer-wins)', 'pipeline.md (expired → Processed)'] },
+  { id: 'browser', row: 'L2', kind: 'module', title: 'Браузерный слой', mono: 'core/browser.py',
+    state: 'ready',
+    desc: 'Чистый Playwright-профиль для источников, не читаемых requests: vakradar (JS-challenge), dreamjob. Отдельная_profile-папка, не боевая сессия hh.' },
+  { id: 'reposts', row: 'L2', kind: 'module', title: 'Ghost-детект', mono: 'core/detect_reposts.py',
+    state: 'live',
+    desc: 'Кластеры репостов: normalized_company + сет слов тайтла + HOST_FOLDS (vakradar→hh) + окно 90д + спан ≥1д. Cross-board сигнал считается ПОСЛЕ фолда зеркал. Advisory.',
+    reads: ['scan-history.tsv'] },
+  { id: 'livenesschecks', row: 'L2', kind: 'store', title: 'liveness-checks.tsv', mono: 'data/liveness-checks.tsv',
+    state: 'live',
+    desc: 'Результаты зондов, newer-wins. gate_runner сверяется здесь перед откликом.' },
+
+  // L3 ОЦЕНКА
+  { id: 'evaluate', row: 'L3', kind: 'module', title: 'Раннер оценки', mono: 'core/evaluate.py',
+    state: 'live',
+    desc: 'Два режима: triage-пачки (быстрый фильтр 35/25/25/15) и pack — полная оценка по промпту oferta_ru (блоки A–G, two-pass Importance: важность требований ДО чтения CV). JD архивируется из SSR-страницы.',
+    files: ['core/evaluate.py', 'core/make_brief.py'],
+    writes: ['triage-log.tsv', 'reports/*.md', 'jds/{sha16}.md', 'modes/_brief.md'] },
+  { id: 'modes', row: 'L3', kind: 'module', title: 'Режимы-промпты', mono: 'modes/*.md',
+    state: 'live',
+    desc: 'Промпты = «мозг» оценки: triage.md, oferta_ru.md (гейты blacklist/dealbreaker/агентство, Machine Summary YAML, Block H письмо при ≥4.5), cover_ru, interview_prep. LLM генерит только текст — разметку и данные пишет Python.' },
+  { id: 'score', row: 'L3', kind: 'module', title: 'Пороги', mono: 'lib/score_action.py',
+    state: 'live',
+    desc: 'Единственное место порогов: 4.5 strong_apply · 4.0 apply · 3.5 maybe · 3.0 skip. hard_stop форсирует skip; suspicious добавляет research_first, не меняя число.' },
+  { id: 'triagelog', row: 'L3', kind: 'store', title: 'triage-log.tsv', mono: 'data/triage-log.tsv',
+    state: 'live',
+    desc: 'Вердикты триажа: PASS / MARGINAL / FAIL. 20 боевых записей: отсечены преподаватели, QA, teamlead, Java, Aston-маски.' },
+  { id: 'reports', row: 'L3', kind: 'store', title: 'reports/', mono: 'reports/NNN-*.md',
+    state: 'live',
+    desc: 'Полные отчёты оценки с Machine Summary YAML. gate_runner берёт из них скор-банд и решение. Пока 2 шт (4.6 strong_apply, 4.4 apply).' },
+  { id: 'jds', row: 'L3', kind: 'store', title: 'jds/', mono: 'jds/{sha16}.md',
+    state: 'live',
+    desc: 'Архив JD-текстов (verbatim), имя = sha256(url)[:16]. Канон для оценки и будущего слоя обогащения карточек.',
+    seams: ['s-thin'] },
+
+  // L4 ГЕЙТЫ
+  { id: 'gates', row: 'L4', kind: 'module', title: 'Гейт-раннер', mono: 'core/gate_runner.py',
+    state: 'ready',
+    desc: 'Лестница перед сабмитом: blacklist → liveness → dealbreaker → скор-банд (из Machine Summary / триажа) → факт-гвард письма → движок (dry по умолчанию, --live для боя) → трекер. Dry-прогон end-to-end доказан: 4.6 → письмо PASS → dry_ok.',
+    reads: ['reports', 'liveness-checks.tsv', 'blacklist.md', 'pipeline.md'],
+    seams: ['s-role', 's-cold'] },
+  { id: 'facts', row: 'L4', kind: 'module', title: 'Факт-гвард', mono: 'core/verify_facts.py',
+    state: 'ready',
+    desc: 'Письмо не уйдёт с фактом вне канона: RU METRIC_NOUNS явными формами, проценты в сыром тексте, запрет-фразы «старт сразу», работодатели из allow-листа cv-facts.json. Боевой тест: честное письмо PASS, выдумка BLOCK.' },
+  { id: 'outreach', row: 'L4', kind: 'store', title: 'outreach-queue/', mono: 'data/outreach-queue/',
+    state: 'wait',
+    desc: 'Очередь контактов из interview-prep (contact_bridge). Движок заберёт при включённом конвейере.' },
+
+  // EXT — внешняя зона
+  { id: 'engine', row: 'EXT', kind: 'external', title: 'Движок откликов', mono: 'rebuild/hh_worker.py',
+    state: 'external',
+    desc: '«Руки» системы — ВНЕ репо: F:/pythonTrain/job-hunt/assistant/rebuild/. hh_worker (1 вакансия = 1 процесс, автомат, капча-детект), rabota_worker (API с пречеком), hirehi_worker. Путь захардкожен в gate_runner.',
+    files: ['F:/pythonTrain/job-hunt/assistant/rebuild/hh_worker.py'],
+    seams: ['s-engine'] },
+  { id: 'profiles', row: 'EXT', kind: 'external', title: 'browser-profile*', mono: 'browser-profile-hh и др.',
+    state: 'external',
+    desc: 'Боевые сессии бордов в старой папке. Локи (профиль = один процесс), капча-очередь ждёт ручного прохода Никиты.' },
+  { id: 'events', row: 'EXT', kind: 'external', title: 'events.jsonl', mono: 'append-only журнал движка',
+    state: 'external',
+    desc: 'Журнал движка — ВТОРАЯ правда об откликах (первая — наш status-log.tsv). Синхронизация не построена: включение конвейера упрётся сюда первым.',
+    seams: ['s-engine'] },
+  { id: 'chats', row: 'EXT', kind: 'external', title: 'Чат-адаптер', mono: 'read_chats.py',
+    state: 'wait',
+    desc: 'Читает переписку hh в старой зоне, кладёт paste-reply-форматом в reply-candidates.json. Механизм готов, к конвейеру не подключён.',
+    seams: ['s-cold'] },
+
+  // L5 ТРЕКЕР
+  { id: 'tracker', row: 'L5', kind: 'module', title: 'Трекер', mono: 'core/tracker.py',
+    state: 'ready',
+    desc: 'Канонический писатель: add_row / set_status (только канон-states) + ledger-строка + follow-up-пин при Applied (идемпотентно) + due_followups. Append-only, правды не теряем.',
+    files: ['core/tracker.py', 'templates/states.yml'] },
+  { id: 'applications', row: 'L5', kind: 'store', title: 'applications.md', mono: 'data/applications.md',
+    state: 'ready',
+    desc: 'Трекер заявок — ПУСТ (режим стройки). Исторические ~50 откликов ноября живут в старом проекте: кандидат на импорт.' },
+  { id: 'ledger', row: 'L5', kind: 'store', title: 'status-log.tsv', mono: 'data/status-log.tsv',
+    state: 'ready',
+    desc: 'Append-only ledger переходов статусов. Единственный источник для аналитики (воронка, velocity, калибровка).' },
+  { id: 'followups', row: 'L5', kind: 'store', title: 'follow-ups.md', mono: 'data/follow-ups.md',
+    state: 'ready',
+    desc: 'Пины напоминаний с датами due. Каденция из profile.yml: 7/7/2+1/3+1.' },
+
+  // L6 НАБЛЮДЕНИЕ
+  { id: 'replywatch', row: 'L6', kind: 'module', title: 'Reply-watch', mono: 'core/reply_watch.py',
+    state: 'ready',
+    desc: 'Классификатор ответов работодателей (RU): Noise→Rejected→Offer→Interview→NeedAction→Auto→Responded. Вопросы «Был ли? / Интересует ли?» = need_action. Проверен на 7 реальных чатах ноября.',
+    reads: ['reply-candidates.json'] },
+  { id: 'sweep', row: 'L6', kind: 'module', title: 'Follow-up свип', mono: 'core/followup_sweep.py',
+    state: 'ready',
+    desc: 'Просроченные пины → черновики писем в output/ с тоном по статусу: thank-you / nudge / первый пинг.' },
+  { id: 'emaild', row: 'L6', kind: 'module', title: 'Email-черновики', mono: 'core/email_draft.py',
+    state: 'ready',
+    desc: '5 типов черновиков: application / followup / process_stuck / confirm_time / noshow. Только файлы, отправки нет.' },
+  { id: 'rejlat', row: 'L6', kind: 'module', title: 'Rejection-latency', mono: 'core/rejection_latency.py',
+    state: 'ready',
+    desc: '>30 дней молчания → предложение в blacklist. Замыкает цикл: плохие каналы отрезают сами себя.' },
+  { id: 'candidates', row: 'L6', kind: 'store', title: 'reply-candidates.json', mono: 'data/reply-candidates.json',
+    state: 'wait',
+    desc: 'Вход reply_watch: paste-формат из чат-адаптера. Ручная вставка тоже работает (--apply).' },
+  { id: 'blacklist', row: 'L6', kind: 'store', title: 'blacklist.md', mono: 'data/blacklist.md',
+    state: 'live',
+    desc: 'Aston-сеть + 5 regex-масок. Питается от rejection-latency и решений Никиты. Читается на L1 (маски скана) и L4 (гейт).' },
+
+  // CV-КОНТУР
+  { id: 'cv', row: 'CV', kind: 'store', title: 'cv.md', mono: 'cv.md',
+    state: 'live',
+    desc: 'Мастер-канон фактов. Источник _brief.md, факт-гарда, STAR-банка, PDF. TODO: даты Waterius/ТюмГМУ, образование.' },
+  { id: 'buildcv', row: 'CV', kind: 'module', title: 'CV→PDF', mono: 'core/build_cv.py + generate_pdf.py',
+    state: 'ready',
+    desc: 'cv.md → payload → ATS-HTML → PDF (1 стр). Вёрстка проверяется детерминированным check_layout.py (overflow, пустые секции) — vision не дожидаемся.' },
+  { id: 'cover', row: 'CV', kind: 'module', title: 'Cover-генератор', mono: 'core/cover_draft.py',
+    state: 'ready',
+    desc: '4 промпта (why/problem/approach/tone), бюджет 350–420 слов, em-dash замена с отчётом, факт-гвард.' },
+  { id: 'story', row: 'CV', kind: 'module', title: 'STAR-банк', mono: 'core/story_bank.py',
+    state: 'ready',
+    desc: '8 seeds из cv.md + Provenance: вопросы тянутся из Block F отчётов. Гвард цифр: только факты из канона.' },
+  { id: 'prep', row: 'CV', kind: 'module', title: 'Interview-prep', mono: 'core/interview_prep.py',
+    state: 'ready',
+    desc: 'Pack N: gaps отчёта → прогноз вопросов интервью. Собеседование готовится автоматически.' },
+  { id: 'bridge', row: 'CV', kind: 'module', title: 'Контакт-мост', mono: 'core/contact_bridge.py',
+    state: 'wait',
+    desc: 'Из подготовленного → outreach-queue для движка. Мост между CV-контуром и боевым откликом.' },
+
+  // АНАЛИТИКА
+  { id: 'stats', row: 'AN', kind: 'module', title: 'Воронка и velocity', mono: 'core/stats.py',
+    state: 'ready',
+    desc: 'Ever-воронка макс-рангом из ledger + velocity медианами с цензурированием still-waiting (медиана только n≥3). Честная статистика.' },
+  { id: 'calibrate', row: 'AN', kind: 'module', title: 'Калибровка скора', mono: 'core/calibrate.py',
+    state: 'ready',
+    desc: 'Полосы скора vs interview-rate, n<5 скрыты, verdict separating/flat/inverted. ADVISORY ONLY — пороги не трогает.' },
+  { id: 'patterns', row: 'AN', kind: 'module', title: 'Паттерны', mono: 'core/analyze_patterns.py',
+    state: 'ready',
+    desc: 'Срезы по источникам (dead-channel: ≥5 строк и 100% негатива) и скор-полосам.' },
+
+  // МОНИТОР
+  { id: 'api', row: 'MON', kind: 'module', title: 'Локальный API', mono: 'core/dashboard_api.py',
+    state: 'live',
+    desc: 'Stdlib http.server, 127.0.0.1:8765, ТОЛЬКО ЧТЕНИЕ боевых TSV/MD. 7 эндпоинтов: overview/sources/scans/scores/ghosts/followups/events.',
+    seams: ['s-role'] },
+  { id: 'ui', row: 'MON', kind: 'module', title: 'React-дашборд', mono: 'dashboard/ (Vite)',
+    state: 'live',
+    desc: 'Монитор конвейера: KPI, воронка, источники, скоры, ингест, таблицы. Эта страница — его часть: карта архитектуры и дорожная карта. До готовности не коммитится.' },
+]
+
+// ---- Рёбра (главный поток; полные reads/writes — в панелях узлов) -----------
+// kind: data (сплошная) | control (пунктир) | external (янтарный пунктир)
+export const EDGES = [
+  { from: 'hh', to: 'providers' }, { from: 'rabota', to: 'providers' },
+  { from: 'hirehi', to: 'providers' }, { from: 'habr', to: 'providers' },
+  { from: 'vakradar', to: 'providers' }, { from: 'dreamjob', to: 'providers', kind: 'control' },
+  { from: 'providers', to: 'scan' },
+  { from: 'scan', to: 'pipeline' }, { from: 'scan', to: 'scanhist' },
+  { from: 'blacklist', to: 'scan', kind: 'control', label: 'маски' },
+  { from: 'pipeline', to: 'liveness' },
+  { from: 'liveness', to: 'livenesschecks' },
+  { from: 'liveness', to: 'pipeline', kind: 'control', label: 'expired → Processed' },
+  { from: 'scanhist', to: 'reposts', label: 'история' },
+  { from: 'pipeline', to: 'evaluate', label: 'Pending-пачки' },
+  { from: 'evaluate', to: 'triagelog' }, { from: 'evaluate', to: 'reports' },
+  { from: 'evaluate', to: 'jds', label: 'SSR JD' },
+  { from: 'evaluate', to: 'score', kind: 'control', label: 'вердикт → порог' },
+  { from: 'reports', to: 'gates', label: 'Machine Summary' },
+  { from: 'livenesschecks', to: 'gates', kind: 'control' },
+  { from: 'gates', to: 'facts', label: 'письмо' },
+  { from: 'facts', to: 'engine', kind: 'external', label: 'dry / --live' },
+  { from: 'engine', to: 'tracker', kind: 'external', label: 'результат' },
+  { from: 'bridge', to: 'outreach', kind: 'control' },
+  { from: 'outreach', to: 'engine', kind: 'external' },
+  { from: 'chats', to: 'candidates', kind: 'external', label: 'чат-адаптер' },
+  { from: 'candidates', to: 'replywatch' },
+  { from: 'replywatch', to: 'tracker', kind: 'control', label: 'set_status' },
+  { from: 'tracker', to: 'applications' }, { from: 'tracker', to: 'ledger' },
+  { from: 'tracker', to: 'followups', label: 'пин при Applied' },
+  { from: 'followups', to: 'sweep', label: 'due' },
+  { from: 'sweep', to: 'emaild' },
+  { from: 'ledger', to: 'rejlat' },
+  { from: 'rejlat', to: 'blacklist', kind: 'control', label: '>30д' },
+  { from: 'ledger', to: 'stats' }, { from: 'ledger', to: 'calibrate' },
+  { from: 'scanhist', to: 'patterns' },
+  { from: 'stats', to: 'api' }, { from: 'reposts', to: 'api' },
+  { from: 'api', to: 'ui' },
+  { from: 'cv', to: 'buildcv' }, { from: 'cv', to: 'cover' },
+  { from: 'cv', to: 'story' }, { from: 'reports', to: 'story', label: 'Block F' },
+  { from: 'story', to: 'prep' }, { from: 'prep', to: 'bridge' },
+]
+
+// ---- Рабочие циклы (подсветка) --------------------------------------------
+export const CYCLES = [
+  { id: 'scan', title: 'Скан-такт', desc: 'борды → провайдеры → скан → инбокс; liveness-свип чистит мёртвое, ghost-детект мечет репосты',
+    nodes: ['hh', 'rabota', 'hirehi', 'habr', 'vakradar', 'providers', 'scan', 'pipeline', 'scanhist', 'liveness', 'livenesschecks', 'reposts', 'blacklist'] },
+  { id: 'evaluate', title: 'Оценка', desc: 'Pending-пачки → триаж → полные отчёты с JD-архивом → пороги',
+    nodes: ['pipeline', 'evaluate', 'modes', 'score', 'triagelog', 'reports', 'jds'] },
+  { id: 'combat', title: 'Боевой отклик', desc: 'отчёт → гейты → факт-гвард → движок (dry/live) → трекер + пин',
+    nodes: ['reports', 'gates', 'facts', 'outreach', 'engine', 'tracker', 'applications', 'ledger', 'followups'] },
+  { id: 'observe', title: 'Наблюдение', desc: 'чаты → классификация → статус → follow-up свип и письма → rejection-latency → blacklist',
+    nodes: ['chats', 'candidates', 'replywatch', 'tracker', 'ledger', 'followups', 'sweep', 'emaild', 'rejlat', 'blacklist'] },
+  { id: 'cv', title: 'CV-контур', desc: 'канон фактов → PDF / cover / STAR-банк / interview-prep → контакт-мост → очередь движка',
+    nodes: ['cv', 'buildcv', 'cover', 'story', 'prep', 'bridge', 'outreach', 'reports'] },
+]
+
+// ---- Стратегические швы -----------------------------------------------------
+export const SEAMS = [
+  { id: 's-engine', title: 'Мозг без рук в одном репо',
+    desc: 'Движок откликов живёт в старом проекте, путь захардкожен. Двойная правда об откликах: наш status-log.tsv против events.jsonl движка. Синхронизация не построена — включение конвейера упрётся сюда первым.' },
+  { id: 's-db', title: 'Нет БД',
+    desc: 'Канон — файлы (md/tsv). Для карточек с фильтрами и поиском по 600+ строкам уже тесно. Развилка: SQLite как производный индекс поверх файлов (мой уклон — аудируемость сохраняется) или БД как первичное хранилище (переписывание writers).' },
+  { id: 's-thin', title: 'Тонкие строки инбокса',
+    desc: 'Компания и зарплата в pipeline.md часто «-», полная информация появляется только после оценки (jds/). Карточкам нужен слой обогащения: JD по требованию (SSR-fetch → jds/) — механика в evaluate.py уже есть.' },
+  { id: 's-role', title: 'API только читает',
+    desc: 'Витрина или пульт? Витрина: фильтры и чтение, риск ноль. Пульт: решения в UI → запись в файлы → конфликты с writers движка, локи, и кнопки, за которыми реальный сабмит. Определяет всю архитектуру API.' },
+  { id: 's-cold', title: 'Ни одного боевого такта',
+    desc: 'Конвейер отключён директивой стройки: трекер пуст, наблюдение не подключено, синхронизация с движком не проверена. Первое включение — первое реальное напряжение всех слоёв сразу.' },
+]
+
+// ---- Дорожная карта ---------------------------------------------------------
+// status: inwork | discuss | open | queued | done
+export const ROADMAP = [
+  { id: 'rm-map', status: 'inwork', title: 'Интерактивная карта архитектуры',
+    desc: 'Эта страница: схема «как есть», циклы, швы, журнал решений. Инструмент стратегических сессий.',
+    seam: null },
+  { id: 'rm-role', status: 'open', title: 'Витрина или пульт',
+    desc: 'Ключевое решение: читаем только или управляем из UI. Определяет запись в файлы, локи и безопасность сабмита.',
+    seam: 's-role' },
+  { id: 'rm-db', status: 'open', title: 'Выбор БД',
+    desc: 'Идеи на столе: SQLite как производный индекс поверх файлового канона (уклон — аудируемость, git-дифф) против БД как первичного хранилища (скорость, целостность, но переписывание writers). Решаем на сессии по швам.',
+    seam: 's-db' },
+  { id: 'rm-cards', status: 'discuss', title: 'Карточки вакансий в UI',
+    desc: 'Информативные карточки: откликнутые и планируемые, полное раскрытие по клику (JD, отчёт, письмо, таймлайн). Ждут решений по роли интерфейса, БД и обогащению.',
+    seam: 's-thin' },
+  { id: 'rm-enrich', status: 'open', title: 'Слой обогащения карточек',
+    desc: 'Полная информация по требованию: SSR-fetch JD при первом открытии карточки → кэш в jds/. Донор механики — evaluate.py.',
+    seam: 's-thin' },
+  { id: 'rm-tests', status: 'open', title: 'Тест-стратегия',
+    desc: 'Все решения и действия — под тестами. Сейчас validate.py (23 секции). Развилка: расширять validate.py или переезжать на pytest + фронт-тесты (vitest) для UI.',
+    seam: null },
+  { id: 'rm-engine', status: 'open', title: 'Движок: переезд или мост',
+    desc: 'Перенести rebuild/ в careerops-ru (один репо, одна правда) или строить мост с синхронизацией events.jsonl ↔ status-log.tsv.',
+    seam: 's-engine' },
+  { id: 'rm-conveyor', status: 'queued', title: 'Включение конвейера',
+    desc: 'Боевой прогон: такты скан→оценка→гейты→отклики. После UI-цикла и решения по движку.',
+    seam: 's-cold' },
+  { id: 'rm-chat', status: 'queued', title: 'Подключение чат-адаптера',
+    desc: 'read_chats → reply-candidates.json → reply_watch --apply. Замыкает наблюдение.',
+    seam: 's-cold' },
+]
+
+export const ROADMAP_STATUS = {
+  inwork: { label: 'в работе', tone: 'info' },
+  discuss: { label: 'обсуждаем', tone: 'warn' },
+  open: { label: 'открыто', tone: 'warn' },
+  queued: { label: 'в очереди', tone: 'muted' },
+  done: { label: 'сделано', tone: 'good' },
+}
+
+// ---- Журнал решений (append-only, датой назад) ------------------------------
+export const DECISIONS = [
+  { date: '2026-11-27', text: 'Следующий фронт — веб-интерфейс: карточки вакансий, тесты, БД. Ветка feature/ui-vacancy-cards создана.' },
+  { date: '2026-11-27', text: 'Порядок работ: сначала архитектура и стратегия (схемы, рассуждения), код продукта не пишем. Интерактивная карта — инструмент обсуждения, живёт в дашборде без коммита до готовности.' },
+]
