@@ -21,6 +21,10 @@
   triage-log.tsv   — score триажа (если отчёта нет);
   reports/*.md     — score/decision из Machine Summary (канон оценки),
                      posted, ссылка на JD;
+  jds/*.txt        — тексты JD: ссылка отчёта приоритетна (весь файл,
+                     как исторически), прочие архивы (витринный fetch_jd
+                     пишет без отчёта) добавляются по URL-заголовку —
+                     текст после маркера вербатим-блока;
   applications.md  — tracker_num и канонический статус заявки; строка
                      мапится на вакансию маркером hh:<vid>/rabota:<vid>
                      в Notes либо номером отчёта в Report.
@@ -340,6 +344,24 @@ def _collect(sources: dict[str, Path]):
             rep_index.setdefault(r["num"].lstrip("0") or r["num"], key)
         reports.append((r["num"], r["slug"], r["date"], r["score"],
                         r["decision"], r["file"]))
+
+    # архивы JD без отчёта (витринный fetch_jd): каталог jds/ сканируем
+    # целиком — иначе скачанное витриной не индексируется до появления
+    # отчёта (повторные загрузки, FTS слеп). Ключ — из URL-заголовка
+    # архива (формат evaluate.fetch_jd_to_archive), отчётная ссылка выше
+    # уже заполнила jds — она приоритетна
+    for f in sorted(sources["jds"].glob("*.txt")):
+        if not f.is_file():
+            continue
+        txt = f.read_text(encoding="utf-8", errors="replace")
+        um = re.match(r"URL:\s*(\S+)", txt)
+        if not um:
+            continue  # нет URL-связки — не архив evaluate
+        key = slot(um.group(1))["job_key"]
+        if key in jds:
+            continue
+        parts = txt.split("--- JD вербатим ---", 1)
+        jds[key] = parts[1].lstrip("\r\n") if len(parts) == 2 else txt
 
     for a in _apps_rows(sources["applications.md"]):
         key = ""

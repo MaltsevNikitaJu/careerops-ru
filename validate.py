@@ -2343,7 +2343,8 @@ def t_vitrina_api():
         "- [ ] https://www.rabota.ru/vacancy/5447601 | ООО Бета | PHP-разработчик | - | 100-150 | posted: 2026-11-26\n"
         + synth +
         "\n## Processed\n\n"
-        "- [x] https://hh.ru/vacancy/777777 | Альфа | Старый титул | - | - | posted: 2026-11-19\n",
+        "- [x] https://hh.ru/vacancy/777777 | Альфа | Старый титул | - | - |"
+        " posted: 2026-11-19\n",
         encoding="utf-8")
     (data / "scan-history.tsv").write_text(
         "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\tlocation\t"
@@ -2375,8 +2376,21 @@ def t_vitrina_api():
         "**JD-архив:** jds/jd1.txt\n\n"
         "## Machine Summary\n```yaml\nscore: 4.6\ndecision: strong_apply\n"
         "legitimacy: high_confidence\n```\n", encoding="utf-8")
+    # jd1 — архив с шапкой (формат evaluate) ПО ссылкой отчёта: отчётная
+    # ссылка приоритетна, raw = весь файл (историческое поведение);
+    # второй архив (sha16 от URL 111111) отчётом НЕ связан — его обязан
+    # подхватить скан каталога jds/ (ревью п.1: витринный fetch_jd)
     (jds / "jd1.txt").write_text(
-        "Стек: vue react. уникальныймаркер для поиска.\n", encoding="utf-8")
+        "URL: https://hh.ru/vacancy/777777\nКомпания: Альфа\n"
+        "Титул: Титул из скана\nОпубликовано: 2026-11-19\n"
+        "--- JD вербатим ---\nСтек: vue react. уникальныймаркер для поиска.\n",
+        encoding="utf-8")
+    (jds / (hashlib.sha256(
+        b"https://hh.ru/vacancy/111111").hexdigest()[:16]
+        + ".txt")).write_text(
+        "URL: https://hh.ru/vacancy/111111\nКомпания: ?\n"
+        "Титул: Junior Frontend\nОпубликовано: 2026-11-25\n"
+        "--- JD вербатим ---\nджунский текст вербатим\n", encoding="utf-8")
     src = {"pipeline.md": data / "pipeline.md",
            "scan-history.tsv": data / "scan-history.tsv",
            "triage-log.tsv": data / "triage-log.tsv",
@@ -2386,7 +2400,7 @@ def t_vitrina_api():
            "reports": reps, "jds": jds}
     db = d / "index.db"
     st = rx.rebuild(db, src)
-    assert st["jobs"] == 33 and st["jd_texts"] == 1 and st["events"] == 2 \
+    assert st["jobs"] == 33 and st["jd_texts"] == 2 and st["events"] == 2 \
         and st["reports"] == 1, st
 
     # --- /api/jobs: total, страница 24, дефолтный сорт по дате ---
@@ -2409,13 +2423,16 @@ def t_vitrina_api():
                      "hh_id": "777777", "has_jd": True,
                      "has_report": True}, alpha
     jun = next(i for i in r["items"] if i["job_key"] == "hh:111111")
-    assert jun["has_jd"] is False and jun["has_report"] is False \
-        and jun["score"] == 3.4, jun
+    assert jun["has_jd"] is True and jun["has_report"] is False \
+        and jun["score"] == 3.4, jun  # JD из несвязанного архива — сканом
     r2 = api.jobs_list({"page": ["2"]}, db, reps)
     assert r2["total"] == 33 and len(r2["items"]) == 9 \
         and r2["items"][0]["posted"] == "2026-11-01", len(r2["items"])
     assert api.jobs_list({"page": ["0"]}, db, reps)["items"] == r["items"], \
         "page=0 не вернулся к первой странице"
+    big = api.jobs_list({"page": [str(10 ** 18)]}, db, reps)  # OFFSET > 2^63
+    assert big["total"] == 33 and big["items"] == [], \
+        "дикий page не клампится (OverflowError → 500)"
 
     # --- фильтры: равенства, скор-полоса, мусор игнорируется ---
     assert api.jobs_list({"portal": ["hh"]}, db, reps)["total"] == 32
@@ -2425,6 +2442,10 @@ def t_vitrina_api():
     assert sm["total"] == 1 and sm["items"][0]["job_key"] == "hh:777777", sm
     assert api.jobs_list({"score_min": ["abc"], "foo": ["bar"]},
                          db, reps)["total"] == 33, "мусор не игнорируется"
+    assert api.jobs_list({"score_min": ["nan"]}, db, reps)["total"] == 33, \
+        "nan отсекает всё (байнд NULL)"
+    assert api.jobs_list({"score_min": ["inf"]}, db, reps)["total"] == 33, \
+        "inf не отфильтрован как мусор"
     sc = api.jobs_list({"sort": ["score"]}, db, reps)
     assert sc["items"][0]["job_key"] == "hh:777777" \
         and sc["items"][1]["job_key"] == "hh:111111", sc["items"][:2]
@@ -2437,6 +2458,9 @@ def t_vitrina_api():
     assert api.jobs_list({"q": ["vue react"]}, db, reps)["total"] == 1
     assert api.jobs_list({"q": ["Junior"]}, db, reps)["total"] == 1, \
         "поиск по титулу не работает"
+    vit = api.jobs_list({"q": ["джунский"]}, db, reps)
+    assert vit["total"] == 1 and vit["items"][0]["job_key"] == "hh:111111", \
+        vit  # витринный JD (без отчёта) ищется
     assert "total" in api.jobs_list({"q": ['" OR NEAR(1']}, db, reps), \
         "мусорный q роняет поиск"
 
@@ -2449,6 +2473,8 @@ def t_vitrina_api():
     fb = api.jobs_list({"q": ["уникальныймаркер"]}, db, reps)
     assert fb["total"] == 1 and fb["items"][0]["has_jd"] is True, fb
     assert api.jobs_list({"q": ["Junior"]}, db, reps)["total"] == 1
+    assert api.jobs_list({"q": ["джунский"]}, db, reps)["total"] == 1, \
+        "LIKE не видит витринный JD"
     assert api.jobs_list({"q": ["%"]}, db, reps)["total"] == 0, \
         "LIKE-wildcard пользователя не заэкранирован"
 
@@ -2456,7 +2482,12 @@ def t_vitrina_api():
     det = api.job_detail("hh:777777", {}, db, reps)
     assert det["job_key"] == "hh:777777" and det["score"] == 4.6 \
         and det["status"] == "responded" and det["tracker_num"] == "3", det
-    assert det["jd_text"] == "Стек: vue react. уникальныймаркер для поиска.\n"
+    # отчётная ссылка приоритетна над сканом: raw = весь файл архива
+    assert det["jd_text"] == (
+        "URL: https://hh.ru/vacancy/777777\nКомпания: Альфа\n"
+        "Титул: Титул из скана\nОпубликовано: 2026-11-19\n"
+        "--- JD вербатим ---\nСтек: vue react. уникальныймаркер для "
+        "поиска.\n"), det["jd_text"]
     assert det["report"] == {"num": "001", "score": 4.6,
                              "decision": "strong_apply"}, det["report"]
     assert det["timeline"] == [
@@ -2464,7 +2495,10 @@ def t_vitrina_api():
         {"date": "2026-11-22", "from": "applied", "to": "responded",
          "source": "wave"}], det["timeline"]
     assert det["jd_fetched"] is False
-    bare = api.job_detail("hh:111111", {}, db, reps)
+    # несвязанный архив: текст после маркера вербатим-блока
+    scan = api.job_detail("hh:111111", {}, db, reps)
+    assert scan["jd_text"] == "джунский текст вербатим\n", scan["jd_text"]
+    bare = api.job_detail("hh:300000", {}, db, reps)
     assert bare["jd_text"] is None and bare["report"] is None \
         and bare["timeline"] == [] and bare["jd_fetched"] is False, bare
     assert api.job_detail("hh:424242", {}, db, reps) is None
@@ -2473,7 +2507,7 @@ def t_vitrina_api():
     calls = []
 
     def fake_fetch(url, **kw):
-        calls.append(url)
+        calls.append((url, kw))
         (jds / f"{hashlib.sha256(url.encode()).hexdigest()[:16]}.txt"
          ).write_text(f"URL: {url}\n--- JD вербатим ---\nсинт-jd",
                       encoding="utf-8")
@@ -2482,27 +2516,30 @@ def t_vitrina_api():
     orig_fetch = ev.fetch_jd_to_archive
     ev.fetch_jd_to_archive = fake_fetch
     try:
-        got = api.job_detail("hh:111111", {"fetch_jd": ["1"]}, db, reps)
-        assert got["jd_text"] == "синт-jd" and got["jd_fetched"] is True \
-            and calls == ["https://hh.ru/vacancy/111111"], got
+        got = api.job_detail("hh:300000", {"fetch_jd": ["1"]}, db, reps)
+        assert got["jd_text"] == "синт-jd" and got["jd_fetched"] is True, got
+        assert calls == [("https://hh.ru/vacancy/300000",
+                          {"company": "Синт00", "title": "Dev 00",
+                           "posted": "2026-11-01"})], \
+            "метаданные вакансии не дошли до архива (ревью п.2)"
         arc = jds / (hashlib.sha256(
-            b"https://hh.ru/vacancy/111111").hexdigest()[:16] + ".txt")
+            b"https://hh.ru/vacancy/300000").hexdigest()[:16] + ".txt")
         assert arc.is_file() and "синт-jd" in arc.read_text(encoding="utf-8")
         # JD уже есть → SSR не дёргается; флага нет → тоже
         calls.clear()
         again = api.job_detail("hh:777777", {"fetch_jd": ["1"]}, db, reps)
         assert not calls and again["jd_text"] and again["jd_fetched"] is False
-        api.job_detail("hh:111111", {}, db, reps)
+        api.job_detail("hh:300000", {}, db, reps)
         assert not calls
 
         def boom(url, **kw):
             raise RuntimeError("сеть недоступна")
 
         ev.fetch_jd_to_archive = boom
-        got = api.job_detail("hh:111111", {"fetch_jd": ["1"]}, db, reps)
+        got = api.job_detail("hh:300000", {"fetch_jd": ["1"]}, db, reps)
         assert got["jd_text"] is None and got["jd_fetched"] is False, got
         ev.fetch_jd_to_archive = lambda url, **kw: None  # пустой ответ
-        got = api.job_detail("hh:111111", {"fetch_jd": ["1"]}, db, reps)
+        got = api.job_detail("hh:300000", {"fetch_jd": ["1"]}, db, reps)
         assert got["jd_text"] is None and got["jd_fetched"] is False, got
     finally:
         ev.fetch_jd_to_archive = orig_fetch
@@ -2569,6 +2606,10 @@ def t_vitrina_api():
     assert src_ev.count("fetch_jd_to_archive") >= 2 \
         and src_ev.count("--- JD вербатим ---") == 1, \
         "SSR-шов не вынесен в функцию"
+    src_rx = (BASE / "core" / "reindex.py").read_text(encoding="utf-8")
+    assert not audit_text("core/reindex.py", src_rx), "личное в reindex.py"
+    assert 'glob("*.txt")' in src_rx and "JD вербатим" in src_rx, \
+        "скан jds/ не разбирает архивы evaluate"
     shutil.rmtree(d, ignore_errors=True)
     return True
 

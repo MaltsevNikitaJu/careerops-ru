@@ -43,6 +43,7 @@ import threading
 import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from math import isfinite
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -324,12 +325,14 @@ def jobs_list(q: dict, db_path: Path | None = None,
             sm = float(score_min)
         except ValueError:
             sm = None  # мусор — фильтра нет
-        if sm is not None:
+        if sm is not None and not isfinite(sm):
+            sm = None  # nan/inf — невалидный фильтр (NaN-байнд как NULL
+        if sm is not None:              # отсёк бы всё; игнорируем как мусор)
             where.append("score >= ?")
             params.append(sm)
     q_text = _one(q, "q")
-    try:
-        page = max(1, int(_one(q, "page")))
+    try:  # кламп сверху: дикий page → OFFSET > 2^63 → OverflowError
+        page = min(max(1, int(_one(q, "page"))), 100000)
     except ValueError:
         page = 1
     sort = _one(q, "sort")
@@ -414,8 +417,10 @@ def job_detail(job_key: str, q: dict, db_path: Path | None = None,
         con.close()
     jd_fetched = False
     if not jd_text and _one(q, "fetch_jd") == "1" and job["url"]:
-        try:
-            txt = evaluate.fetch_jd_to_archive(job["url"])
+        try:  # метаданные вакансии — в заголовок архива (не '?')
+            txt = evaluate.fetch_jd_to_archive(
+                job["url"], company=job["company"], title=job["title"],
+                posted=job["posted"] or "?")
         except Exception:  # сеть недоступна — витрина не падает
             txt = None
         if txt:
@@ -468,11 +473,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             m = _JOB_ROUTE.match(path)
             if m:  # /api/job/<job_key> — параметрический роут витрины
+                key = unquote(m.group(1))
                 warn = _ensure_index()
-                body = job_detail(unquote(m.group(1)), q)
+                body = job_detail(key, q)
                 if body is None:
-                    self._send(404, {"error": "нет вакансии "
-                                             f"{unquote(m.group(1))}"})
+                    self._send(404, {"error": f"нет вакансии {key}"})
                     return
                 if warn:
                     body["index_warning"] = warn
