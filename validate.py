@@ -824,38 +824,113 @@ print("=== 25. Защитный аудит: личное не в git ===")
 # Литералы ника и фамилии собраны конкатенацией: validate.py сам трекается
 # аудитом и не должен содержать их целиком (иначе гвард трипгерит сам себя).
 PERSONAL_PATTERNS: list[tuple[str, str]] = [
-    ("phone", r"\+7[\s\d()-]{10,}"),
+    ("phone", r"(?:\+7|\b8)[\s\d().-]{10,}"),
     ("tg", "@" + "malt" + "sev" + r"\w*"),
-    # 38, а не 40: реальные hex-id резюме hh — 38 символов (проверено
-    # негатив-тестом: {40,} собственный id кандидата не ловит)
-    ("resume_hex", r"\b[0-9a-f]{38,}\b"),
+    # 8+ hex в обоих регистрах: ловит и короткие id (38-символьные id резюме
+    # hh — частный случай). Легитимные 8+ hex — ALLOW_HEX_FILES с обоснованием.
+    ("resume_hex", r"\b[0-9a-fA-F]{8,}\b"),
     ("x_token", r"x_token['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9]{24,}"),
+    ("hh_cookie", r"hh_cookie['\"]?\s*[:=]\s*['\"]?\S{16,}"),
+    ("cookie_hdr", r"(?i)cookie:\s*\S{16,}"),
+    ("bearer", r"(?i)bearer\s+[A-Za-z0-9._-]{20,}"),
+    ("generic_secret",
+     r"(?i)\b(secret|token|password|api_?key)\b\s*[:=]\s*['\"]?[A-Za-z0-9_+-]{24,}"),
     ("fullname", "Мал" + "ьцев"),
 ]
-AUDIT_EXTS = {".py", ".yml", ".md", ".js", ".jsx"}
+# Инверсия allowlist: аудит ВСЕХ tracked-файлов, кроме бинарных суффиксов
+# и точечных исключений (package-lock: sha512-integrity — легитимный hex).
+# Без расширения (run.bat, LICENSE) — аудируются.
+NOSCAN_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2",
+                   ".ttf", ".eot", ".otf", ".webp", ".pdf"}
+NOSCAN_FILES = {"dashboard/package-lock.json"}
+# Легитимные 8+ hex вне NOSCAN: файл → обоснование (глушится только hex).
+ALLOW_HEX_FILES = {
+    "dashboard/index.html":
+        "SVG-фавиконка data-URI: %23 + CSS-цвет 2a78d6 склеены в 8 hex, не хэш",
+}
+# Плейсхолдеры: строка с маркером не считается утечкой (шаблоны examples/).
+PLACEHOLDER_RE = re.compile(r"EXAMPLE|PLACEHOLDER|ПРИМЕР|XXX")
+
+
+def audit_text(display: str, text: str, skip_hex: bool = False) -> list[str]:
+    """Хиты реестра PERSONAL_PATTERNS по строкам текста ([] — чисто)."""
+    hits: list[str] = []
+    for no, line in enumerate(text.splitlines(), 1):
+        if PLACEHOLDER_RE.search(line):
+            continue  # строка-шаблон (examples/) — маркер глушит
+        for pname, pat in PERSONAL_PATTERNS:
+            if skip_hex and pname == "resume_hex":
+                continue
+            if re.search(pat, line):
+                hits.append(f"{display}:{no}: {pname}")
+    return hits
 
 
 def tracked_files() -> list[Path]:
     import subprocess
-    r = subprocess.run(["git", "ls-files"], cwd=BASE,
-                       capture_output=True, text=True, check=True)
+    # quotepath=false: иначе кириллические имена (АРХИТЕКТУРА.md) приходят
+    # octal-escape и файлы молча выпадают из аудита
+    r = subprocess.run(["git", "-c", "core.quotepath=false", "ls-files"],
+                       cwd=BASE, capture_output=True, encoding="utf-8",
+                       check=True)
     return [BASE / line for line in r.stdout.splitlines() if line]
 
 
 def t_no_personal():
     hits = []
     for f in tracked_files():
-        if f.suffix not in AUDIT_EXTS:
+        rel = f.relative_to(BASE).as_posix()
+        if f.suffix.lower() in NOSCAN_SUFFIXES or rel in NOSCAN_FILES:
             continue
         text = f.read_text(encoding="utf-8", errors="replace")
-        for name, pat in PERSONAL_PATTERNS:
-            if re.search(pat, text):
-                hits.append(f"{f.relative_to(BASE)}: {name}")
+        hits += audit_text(rel, text, skip_hex=rel in ALLOW_HEX_FILES)
     assert not hits, f"утечки в tracked-файлах: {hits}"
     return True
 
 
 check("tracked-файлы без телефона/ника/токена/hex/фамилии", t_no_personal)
+
+
+def t_audit_registry():
+    import tempfile
+    # Синтетика собрана конкатенацией литералов: validate.py сам трекается
+    # аудитом — цельные утечки в исходнике трипгерили бы гвард.
+    leaks = [
+        ("phone", "+" + "7 922 073-31-90"),
+        ("phone", "8" + " 922 073 31 90"),
+        ("resume_hex", "a" * 38),
+        ("resume_hex", "F" * 38),
+        ("hh_cookie", "hh_" + "cookie" + ": " + "ABCDEFGHIJKLMNOP"),
+        ("cookie_hdr", "Cook" + "ie: " + "ABCDEFGHIJKLMNOP"),
+        ("bearer", "Bear" + "er " + "eyJhbGciOiJIUzI1NiIsInR5"),
+        ("generic_secret", "api_" + "key: " + "ABCDEFGHIJKLMNOPQRSTUVWX"),
+    ]
+    clean = "\n".join([
+        "+7 XXX XXX-XX-XX",           # маска телефона, не цифры
+        "#2a78d6",                    # CSS-цвет: 6 hex < 8
+        "c66ef5b",                    # короткий git-sha: 7 hex < 8
+        "EXAMPLE_TOKEN_PLACEHOLDER",  # явный плейсхолдер
+        "token: короткое",            # значение короче 24
+    ]) + "\n"
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "leak.txt"
+        for want, leak in leaks:
+            p.write_text(leak + "\n", encoding="utf-8")
+            got = audit_text(p.name, p.read_text(encoding="utf-8"))
+            names = [h.split(": ")[-1] for h in got]
+            assert want in names, f"{want} не пойман: {got}"
+        p.write_text(clean, encoding="utf-8")
+        got = audit_text(p.name, p.read_text(encoding="utf-8"))
+        assert not got, f"ложные срабатывания: {got}"
+    # Самонесовпадение: ни один паттерн не матчит собственный исходник
+    own = audit_text("validate.py",
+                     Path(__file__).read_text(encoding="utf-8"))
+    assert not own, f"реестр матчит сам себя: {own}"
+    return True
+
+
+check("реестр аудита: синтетика детектится, маски чисты, самонесовпадение",
+      t_audit_registry)
 
 print("=== 26. Движок: bootstrap — пути и конфиг ===")
 
