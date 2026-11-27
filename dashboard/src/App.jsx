@@ -5,6 +5,8 @@ import {
 } from 'recharts'
 import { useApi } from './api.js'
 import ArchitectureMap from './architecture/ArchitectureMap.jsx'
+import JobsPage from './jobs/JobsPage.jsx'
+import JobDetail from './jobs/JobDetail.jsx'
 
 function useHashRoute() {
   const [h, setH] = React.useState(() => window.location.hash)
@@ -238,6 +240,9 @@ function Monitor() {
         <span className="sub">ADVISORY ONLY — числа для решений,
           не приказы</span>
         <span className="spacer" />
+        <a className="theme-btn" href="#/jobs"
+          style={{ textDecoration: 'none', display: 'inline-block' }}>
+          Вакансии</a>
         <a className="theme-btn" href="#/arch"
           style={{ textDecoration: 'none', display: 'inline-block' }}>
           Карта архитектуры</a>
@@ -317,6 +322,18 @@ function Monitor() {
 
 export default function App() {
   const route = useHashRoute()
+  // #/job/:key — полноэкранный слой над списком (список под ним живёт,
+  // фильтры и скролл не теряются при возврате)
+  const jobM = route.match(/^#\/job\/([^/]+)/)
+  if (jobM) {
+    return (
+      <>
+        <JobsPage />
+        <JobDetail jobKey={decodeURIComponent(jobM[1])} />
+      </>
+    )
+  }
+  if (route.startsWith('#/jobs')) return <JobsPage />
   if (route.startsWith('#/arch')) return <ArchitectureMap />
   return <Monitor />
 }

@@ -1,0 +1,257 @@
+/* JobsPage.css — витрина карточек (#/jobs) и деталь (#/job/:key).
+   Живёт в токенах theme.css; цвет — только информация о состоянии. */
+
+/* ── фильтр-бар ──────────────────────────────────────────────────────────── */
+.jb-filters {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  margin-bottom: 14px;
+}
+.jb-filters select,
+.jb-filters input {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 8px; padding: 5px 10px;
+  font: inherit; font-size: 13px;
+}
+.jb-filters select:hover,
+.jb-filters input:hover { color: var(--text-primary); }
+.jb-filters select:focus-visible,
+.jb-filters input:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 1px;
+}
+.jb-filters input { flex: 1 1 200px; min-width: 150px; }
+.jb-filters input::placeholder { color: var(--text-muted); }
+
+/* ── сетка карточек ──────────────────────────────────────────────────────── */
+.jb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.jb-card {
+  display: flex; flex-direction: column; gap: 7px;
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 10px; padding: 11px 13px 9px;
+  text-decoration: none; color: inherit; cursor: pointer;
+}
+.jb-card:hover {
+  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+}
+.jb-card:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 2px;
+}
+.jb-card:hover .jb-title { text-decoration: underline; }
+
+.jb-card-top { display: flex; align-items: flex-start; gap: 8px; }
+.jb-title {
+  flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600;
+  line-height: 1.35; color: var(--text-primary);
+  display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden;
+}
+.jb-card-mid {
+  display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;
+}
+.jb-co { color: var(--text-secondary); font-size: 12.5px; }
+.jb-sal {
+  color: var(--text-primary); font-size: 12.5px; font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.jb-card-meta {
+  display: flex; align-items: center; gap: 6px; margin-top: 2px;
+  padding-top: 7px; border-top: 1px solid var(--grid);
+}
+.jb-flex { flex: 1; }
+
+/* ── чипы и метки ────────────────────────────────────────────────────────── */
+.jb-chip {
+  font-size: 10.5px; line-height: 1; padding: 3px 8px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-secondary);
+  white-space: nowrap; flex: none;
+}
+.jb-chip.tone-good {
+  color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 40%, transparent);
+  background: color-mix(in srgb, var(--good) 7%, transparent);
+}
+.jb-chip.tone-info {
+  color: var(--series-1);
+  border-color: color-mix(in srgb, var(--series-1) 40%, transparent);
+  background: color-mix(in srgb, var(--series-1) 7%, transparent);
+}
+.jb-chip.tone-warn {
+  color: var(--warn-ink);
+  border-color: color-mix(in srgb, var(--warn-ink) 40%, transparent);
+  background: color-mix(in srgb, var(--warn-ink) 7%, transparent);
+}
+.jb-chip.tone-muted {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 6%, transparent);
+}
+
+.jb-score,
+.jb-portal,
+.jb-date {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.jb-score { font-size: 10.5px; }
+.jb-portal {
+  font-size: 10.5px; color: var(--text-secondary);
+  border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px;
+  white-space: nowrap; flex: none;
+}
+.jb-tag { font-size: 10.5px; color: var(--text-muted); white-space: nowrap;
+  flex: none; }
+.jb-date { font-size: 11px; color: var(--text-muted); white-space: nowrap;
+  flex: none; }
+
+/* ── пагинация ───────────────────────────────────────────────────────────── */
+.jb-pager { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; }
+.jb-pager .theme-btn:disabled { opacity: 0.45; cursor: default; }
+.jb-pager .theme-btn:disabled:hover { color: var(--text-secondary); }
+.jb-pager-label {
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-secondary); font-variant-numeric: tabular-nums;
+}
+
+/* ── скелетон загрузки ───────────────────────────────────────────────────── */
+.jb-skel {
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-1); padding: 12px 13px;
+  display: flex; flex-direction: column; gap: 9px; min-height: 106px;
+}
+.jb-skel i {
+  display: block; height: 10px; border-radius: 4px; background: var(--grid);
+  animation: jb-pulse 1.2s ease-in-out infinite;
+}
+.jb-skel i:nth-child(2) { width: 62%; }
+.jb-skel i:nth-child(3) { width: 40%; }
+@keyframes jb-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .jb-skel i { animation: none; } }
+
+/* ── пусто / ошибка ──────────────────────────────────────────────────────── */
+.jb-empty {
+  border: 1px dashed var(--axis); border-radius: 10px;
+  padding: 30px 20px; text-align: center; color: var(--text-secondary);
+  font-size: 13px; line-height: 1.6;
+}
+.jb-empty b { color: var(--text-primary); font-weight: 600; }
+.jb-error {
+  border: 1px solid color-mix(in srgb, var(--warn-ink) 35%, transparent);
+  background: color-mix(in srgb, var(--warn-ink) 5%, transparent);
+  border-radius: 10px; padding: 10px 14px; margin-bottom: 12px;
+  font-size: 12.5px; color: var(--text-secondary);
+}
+.jb-error b { color: var(--text-primary); }
+
+/* ── деталь: полноэкранный слой ──────────────────────────────────────────── */
+.jb-overlay {
+  position: fixed; inset: 0; z-index: 40; background: var(--page);
+  overflow-y: auto; color: var(--text-primary);
+}
+.jb-closebar {
+  position: sticky; top: 0; z-index: 2; display: flex;
+  justify-content: flex-end; padding: 10px 14px; background: var(--page);
+}
+.jb-close {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 8px;
+  width: 32px; height: 32px; flex: none;
+  font: inherit; font-size: 14px; line-height: 1; cursor: pointer;
+}
+.jb-close:hover { color: var(--text-primary); }
+.jb-close:focus-visible { outline: 2px solid var(--series-1);
+  outline-offset: 2px; }
+
+.jb-d-in { max-width: 860px; margin: 0 auto; padding: 0 20px 90px; }
+
+.jb-d-head {
+  display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px;
+}
+.jb-d-title {
+  font-size: 20px; font-weight: 600; margin: 0;
+  letter-spacing: -0.01em; line-height: 1.3;
+}
+.jb-d-sub {
+  display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap;
+  font-size: 14px;
+}
+.jb-d-sub .jb-co, .jb-d-sub .jb-sal { font-size: 14px; }
+.jb-d-chips {
+  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+}
+.jb-decision {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.jb-d-link {
+  color: var(--series-1); font-size: 12.5px; text-decoration: none;
+}
+.jb-d-link:hover { text-decoration: underline; }
+.jb-d-link:focus-visible { outline: 2px solid var(--series-1);
+  outline-offset: 2px; border-radius: 4px; }
+.jb-d-meta {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+
+/* секции досье */
+.jb-d-sec { border-top: 1px solid var(--grid); padding: 14px 0 18px; }
+.jb-d-sec h3 {
+  font-size: 12px; font-weight: 600; color: var(--text-secondary);
+  margin: 0 0 10px;
+}
+.jb-d-note { color: var(--text-muted); font-size: 12.5px; margin: 0; }
+
+/* таймлайн (ledger) */
+.jb-tl { list-style: none; margin: 0; padding: 0; max-width: 640px; }
+.jb-tl li {
+  display: flex; align-items: center; gap: 12px;
+  padding: 5px 0; border-bottom: 1px solid var(--grid); font-size: 12.5px;
+}
+.jb-tl li:last-child { border-bottom: none; }
+.jb-tl .jb-date { flex: none; width: 84px; }
+.jb-tl-move { display: flex; align-items: center; gap: 6px; flex: 1;
+  min-width: 0; flex-wrap: wrap; }
+.jb-tl-arrow { color: var(--text-muted); }
+.jb-tl-src {
+  margin-left: auto;
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-muted); white-space: nowrap;
+}
+
+/* JD */
+.jb-jd {
+  white-space: pre-wrap; overflow-wrap: break-word; max-width: 76ch;
+  font-size: 14px; line-height: 1.65; color: var(--text-primary);
+  margin: 0;
+}
+.jb-jd-miss {
+  display: flex; flex-direction: column; gap: 10px; align-items: flex-start;
+}
+.jb-fetch { padding: 6px 14px; }
+.jb-fetch:disabled { opacity: 0.6; cursor: wait; }
+.jb-err-text {
+  color: var(--warn-ink); font-size: 12.5px; margin: 0; max-width: 60ch;
+  line-height: 1.55;
+}
+
+/* Machine Summary */
+.jb-report {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+}
+.jb-report-score {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── узкие экраны ────────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .jb-grid { grid-template-columns: 1fr; }
+  .jb-filters input { flex-basis: 100%; }
+  .jb-d-title { font-size: 17px; }
+  .jb-tl li { flex-wrap: wrap; gap: 6px 12px; }
+  .jb-tl-src { margin-left: 98px; }
+}
