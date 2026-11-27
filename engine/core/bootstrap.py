@@ -42,8 +42,20 @@ PERSONAL_FILES = (
 
 
 def personal_missing() -> list[str]:
-    """Отсутствующие личные конфиги (пути относительно ROOT)."""
-    return [p for p in PERSONAL_FILES if not (ROOT / p).exists()]
+    """Отсутствующие личные конфиги (пути относительно ROOT).
+
+    engine-personal.yml проверяется на существование И непустоту (dict):
+    пустой/кривой файл = «отсутствует» — симметрично merge в
+    load_engine_config(), который мёржит personal по факту наличия
+    ДАННЫХ, а не файла."""
+    miss = []
+    for p in PERSONAL_FILES:
+        if p == "config/engine-personal.yml":
+            if not _read_yaml(p):
+                miss.append(p)
+        elif not (ROOT / p).exists():
+            miss.append(p)
+    return miss
 
 
 def _read_yaml(rel: str) -> dict:

@@ -788,32 +788,56 @@ print("=== 24. Движок откликов: конфиг-каркас ===")
 
 
 def t_engine_config():
-    f = BASE / "config" / "engine.yml"
-    assert f.exists(), "config/engine.yml нет"
-    text = f.read_text(encoding="utf-8")
-    for bad in ("candidate", "resume_id", "x_token"):
-        assert bad not in text, f"личный ключ {bad!r} в публичном engine.yml"
-    cfg = yaml.safe_load(text)
-    pc = cfg["pacing"]
-    for k in ("hh_pause_min", "hh_pause_max", "hh_long_after",
-              "hh_long_min", "hh_long_max", "hirehi_extract"):
-        assert isinstance(pc[k], int), f"pacing.{k} не int"
-    assert isinstance(pc["rabota_pause"], list) and \
-        len(pc["rabota_pause"]) == 2 and \
-        all(isinstance(x, int) for x in pc["rabota_pause"]), "rabota_pause"
-    lm = cfg["limits"]
-    assert isinstance(lm["hh_per_wave"], int) and \
-        isinstance(lm["rabota_per_wave"], int), "limits не int"
-    q = cfg["rabota"]["queries"]
-    assert isinstance(q, list) and q and \
-        all(isinstance(x, str) for x in q), "rabota.queries"
-    for k in ("scam_title_re", "skip_context_re", "anti_ai_re",
-              "radio_pref_re", "kz_markers", "rabota_good_re"):
-        v = cfg.get(k)
-        assert isinstance(v, list) and v and \
-            all(isinstance(x, str) for x in v), f"{k} не непустой список строк"
-        for pat in v:
-            re.compile(pat)  # каждый паттерн — валидный regex
+    def _check_public(path, label):
+        assert path.exists(), f"{label} нет"
+        text = path.read_text(encoding="utf-8")
+        for bad in ("candidate", "resume_id", "x_token"):
+            assert bad not in text, f"личный ключ {bad!r} в {label}"
+        cfg = yaml.safe_load(text)
+        pc = cfg["pacing"]
+        for k in ("hh_pause_min", "hh_pause_max", "hh_long_after",
+                  "hh_long_min", "hh_long_max", "hirehi_extract"):
+            assert isinstance(pc[k], int), f"{label}: pacing.{k} не int"
+        assert isinstance(pc["rabota_pause"], list) and \
+            len(pc["rabota_pause"]) == 2 and \
+            all(isinstance(x, int) for x in pc["rabota_pause"]), \
+            f"{label}: rabota_pause"
+        lm = cfg["limits"]
+        assert isinstance(lm["hh_per_wave"], int) and \
+            isinstance(lm["rabota_per_wave"], int), f"{label}: limits не int"
+        q = cfg["rabota"]["queries"]
+        assert isinstance(q, list) and q and \
+            all(isinstance(x, str) for x in q), f"{label}: rabota.queries"
+        for k in ("scam_title_re", "skip_context_re", "anti_ai_re",
+                  "radio_pref_re", "kz_markers", "rabota_good_re"):
+            v = cfg.get(k)
+            assert isinstance(v, list) and v and \
+                all(isinstance(x, str) for x in v), \
+                f"{label}: {k} не непустой список строк"
+            for pat in v:
+                re.compile(pat)  # каждый паттерн — валидный regex
+        return cfg
+
+    cfg = _check_public(BASE / "config" / "engine.yml", "config/engine.yml")
+    # паркинг-фикс (b): шаблон examples/engine.yml — та же схема, что у
+    # боевого config/engine.yml (чистый клон поднимается с шаблона без сюрпризов)
+    ex = _check_public(BASE / "examples" / "engine.yml", "examples/engine.yml")
+    assert set(ex) == set(cfg), \
+        f"examples/engine.yml: ключи разошлись с config: {set(ex) ^ set(cfg)}"
+    # паркинг-фикс (b): личный шаблон — все ключи движка на месте
+    ep = yaml.safe_load((BASE / "examples" / "engine-personal.yml")
+                        .read_text(encoding="utf-8"))
+    for k in ("tg", "city", "salary", "format", "phone", "experience", "why"):
+        assert isinstance(ep.get("answers", {}).get(k), str), \
+            f"examples/engine-personal.yml: answers.{k} нет"
+    paras = ep.get("letters", {}).get("paras", {})
+    for k in ("bitrix", "php", "vue", "react", "node", "python",
+              "full", "front"):
+        assert isinstance(paras.get(k), str), \
+            f"examples/engine-personal.yml: letters.paras.{k} нет"
+    assert isinstance(ep.get("letters", {}).get("closers"), list) and \
+        ep["letters"]["closers"], "examples: letters.closers нет"
+    assert isinstance(ep.get("hirehi_letter"), str), "hirehi_letter нет"
     return True
 
 
@@ -926,6 +950,15 @@ def t_audit_registry():
     own = audit_text("validate.py",
                      Path(__file__).read_text(encoding="utf-8"))
     assert not own, f"реестр матчит сам себя: {own}"
+    # паркинг-фикс (h): liveness-гард carve-out'ов — каждый файл из
+    # ALLOW_HEX_FILES ДЕЙСТВИТЕЛЬНО даёт resume_hex-хит без глушения
+    # (иначе запись не нужна: только расширяет дыру аудита)
+    for rel in ALLOW_HEX_FILES:
+        raw = audit_text(rel, (BASE / rel).read_text(encoding="utf-8",
+                                                     errors="replace"),
+                         skip_hex=False)
+        assert any(h.endswith(": resume_hex") for h in raw), \
+            f"ALLOW_HEX_FILES: {rel} без resume_hex-хита — запись не нужна"
     return True
 
 
@@ -972,7 +1005,7 @@ def t_engine_bootstrap():
         # чистый клон: личное отсутствует и не подсунуто из ниоткуда
         assert "personal" not in cfg and "rabota_x_token" not in cfg \
             and "hh_resume_front" not in cfg, "личное без файла"
-    # merge не мутирует источник: повторная загрузка идентична
+    # повторная загрузка идемпотентна: тот же результат (merge — в новые словари)
     assert bs.load_engine_config() == cfg, "повторная загрузка разошлась"
     # симуляция чистого клона: только engine.yml — не бросает, список непустой
     d = Path(tempfile.mkdtemp())
@@ -990,8 +1023,17 @@ def t_engine_bootstrap():
             "основа engine.yml потерялась без personal"
         assert "personal" not in clean and "rabota_x_token" not in clean, \
             "личное из ниоткуда на чистом клоне"
+        # паркинг-фикс (e): пустой engine-personal.yml = отсутствующий
+        (d / "config" / "engine-personal.yml").write_text("", encoding="utf-8")
+        assert bs.personal_missing() == ["config/engine-personal.yml",
+                                         "config/profile.yml",
+                                         "config/secrets.yml"], \
+            "пустой personal не считается отсутствующим"
+        assert "personal" not in bs.load_engine_config(), \
+            "пустой personal смёржен как слой"
     finally:
         bs.ROOT = saved_root
+        shutil.rmtree(d, ignore_errors=True)
     return True
 
 
@@ -1490,6 +1532,10 @@ def t_wave():
     gr_src = (BASE / "core" / "gate_runner.py").read_text(encoding="utf-8")
     assert wave.ENGINE_MARKER in gr_src, \
         "ENGINE_MARKER не печатается gate_runner — стоп-правила волны слепнут"
+    # паркинг-фикс (l): канарейка ловит call-site печати, а не только
+    # литерал константы (определение без печати ослепляет волну так же)
+    assert 'print(f"{ENGINE_MARKER}' in gr_src, \
+        "gate_runner не печатает ENGINE_MARKER на call-site — стоп-правила слепнут"
 
     # симметрия локов (находка Task 12): волна отказывает при живом .lock-chat
     assert "chat_lock_alive" in src and "занят чат-адаптером" in src, \
@@ -1523,6 +1569,7 @@ print("=== 36. import_history + chat_adapter: история и чаты ===")
 def t_import_history():
     import json
     import os
+    import shutil
     import subprocess
     import tempfile
     from pathlib import Path
@@ -1637,6 +1684,7 @@ def t_import_history():
                                      for x in led), "ledger: источник не import"
     finally:
         tracker.APPS, tracker.LEDGER, tracker.FOLLOWUPS = saved
+        shutil.rmtree(d, ignore_errors=True)
 
     from core import chat_adapter as ca
     assert callable(ca.run), "нет функции run()"
@@ -1797,6 +1845,12 @@ def t_wave_rabota():
         code, st = wr.run_wave(todo, False, cfg, _spawn=spawn8,
                                _sleep=lambda s: None)
         assert code == 8 and calls == ["7100"], (code, calls)
+        # лок-отказ воркера (exit 9, без JSON) = СТОП волны, не «иное»
+        # до пустого exit 0 (Important-фикс ревью T11)
+        code, st = wr.run_wave(todo, False, cfg,
+                               _spawn=lambda v, dr: (9, None),
+                               _sleep=lambda s: None)
+        assert code == 9, f"лок-отказ не остановил волну: {code}"
         n0 = len(tracker._load_rows())
         sleeps = []
         code, st = wr.run_wave(todo, True, cfg,
@@ -1829,6 +1883,75 @@ def t_wave_rabota():
 
 check("parse rabota/admit good+scam/tracker_action/трекер-идемпотент/"
       "стопы-волны/--help", t_wave_rabota)
+
+# Секция Task 13 (финал): пуш-гейт. Реестр PERSONAL_PATTERNS (секция 25)
+# применяем к диффам КАЖДОГО коммита ветки: личное не должно попадать в
+# историю даже на один коммит (рабочее дерево проверяет t_no_personal,
+# историю — здесь). Ветка без новых коммитов — тривиальный PASS.
+print("=== 38. Пуш-гейт: диффы коммитов ветки без личного ===")
+
+# Ruling 2 — исключения самосопоставления: диффы ветки законно содержат
+# сам validate.py и доку плана с описанием реестра. Строки-ОПРЕДЕЛЕНИЯ
+# паттернов аудита — не утечка, пропускаем:
+#   1) строка упоминает PERSONAL_PATTERNS (декларация реестра, доки, тесты);
+#   2) строка — кортеж-определение реестра или конкатенационная синтетика
+#      t_audit_registry вида ("phone", "+" + "7 9xx…") — конкатенации
+#      разобраны так, что сами не матчатся; кортежная форма по именам
+#      реестра отсекает и будущие определения.
+# Дополнительно: vid-маркеры hh:<цифры> / rabota:<цифры> — публичные id
+# вакансий (notes-формат трекера) — заменяются на hh:vid/rabota:vid ДО
+# матчинга, остальная часть строки аудируется как есть.
+REGISTRY_TUPLE_RE = re.compile(
+    r'^\s*\("(?:phone|tg|resume_hex|x_token|hh_cookie|cookie_hdr|bearer|'
+    r'generic_secret|fullname)"\s*,')
+VID_MARKER_RE = re.compile(r"\b(hh|rabota):\d{6,10}\b")
+
+
+def t_push_audit():
+    import subprocess
+
+    def _rev(args):
+        return subprocess.run(args, cwd=BASE, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace")
+
+    # база аудита: main (в чистом клоне без локального main — origin/main;
+    # нет и её — отдельная история, аудировать нечего)
+    if _rev(["git", "rev-parse", "--verify", "-q", "main"]).returncode == 0:
+        base = "main"
+    elif _rev(["git", "rev-parse", "--verify", "-q",
+               "origin/main"]).returncode == 0:
+        base = "origin/main"
+    else:
+        return True
+    r = _rev(["git", "rev-list", f"{base}..HEAD"])
+    assert r.returncode == 0, f"git rev-list упал: {r.stderr.strip()[:80]}"
+    shas = r.stdout.split()
+    if not shas:
+        return True  # ветка без новых коммитов — тривиально чисто
+    hits = []
+    for sha in shas:
+        d = _rev(["git", "-c", "core.quotepath=false", "show",
+                  "--format=", sha])
+        assert d.returncode == 0, \
+            f"git show {sha[:7]} упал: {d.stderr.strip()[:80]}"
+        cur = "?"  # файл текущего hunk (заголовок +++ b/<path>)
+        for no, line in enumerate(d.stdout.splitlines(), 1):
+            if line.startswith("+++ b/"):
+                cur = line[6:]
+                continue
+            if not line.startswith("+") or line.startswith("+++"):
+                continue  # аудитируем только строки добавления
+            add = line[1:]
+            if "PERSONAL_PATTERNS" in add or REGISTRY_TUPLE_RE.match(add):
+                continue  # Ruling 2: определение реестра ≠ утечка
+            add = VID_MARKER_RE.sub(r"\1:vid", add)
+            hits += audit_text(f"{sha[:7]} {cur}", add + f" (diff:{no})")
+    assert not hits, f"личное в диффах {base}..HEAD: {hits}"
+    return True
+
+
+check("диффы всех коммитов ветки без личного (Ruling 2: реестр ≠ утечка)",
+      t_push_audit)
 
 print()
 if FAILS:

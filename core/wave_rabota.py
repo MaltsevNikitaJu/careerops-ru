@@ -205,8 +205,16 @@ def run_wave(todo: list[dict], dry: bool, cfg: dict,
             st["dry_ok"] += 1  # dry-прогон воркера: сессия жива, отклика не было
         elif outcome == "already" or code == 6:
             st["already"] += 1  # события пишет сам воркер, трекер не трогаем
+        elif code == 9:
+            # лок профиля занят (ручной воркер/зомби-PID/fail-closed) —
+            # СТОП, не «иное»: волна не должна молча дорабатывать вхолостую
+            # до exit 0 (Important ревью T11)
+            print("\n✗ СТОП волны: лок профиля rabota занят (код 9)."
+                  "\n  Держатель указан в выводе воркера выше — "
+                  "taskkill /PID <PID> /F и перезапусти волну.")
+            return 9, st
         else:
-            st["other"] += 1  # not_applied/таймаут/крах/лок воркера
+            st["other"] += 1  # not_applied/таймаут/крах
     return 0, st
 
 

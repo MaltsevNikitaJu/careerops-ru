@@ -61,7 +61,7 @@ python core/init_workspace.py
 - `cv.md` — канон фактов опыта (формат — `examples/cv.example.md`);
 - `data/blacklist.md` — компании/паттерны, с которыми не работаем.
 
-Проверка фундамента: `python validate.py` (23 секции тестов).
+Проверка фундамента: `python validate.py` (38 секций тестов).
 
 ### Веб-дашборд
 
@@ -69,6 +69,31 @@ python core/init_workspace.py
 python core/dashboard_api.py        # локальный API, http://127.0.0.1:8765
 cd dashboard && npm install && npm run dev   # http://localhost:5180
 ```
+
+Либо всё сразу с одного места: `run.bat` (проверит python/модули,
+подскажет про волны и поднимет API).
+
+### Движок откликов
+
+Движок живёт в `engine/` (воркеры hh/rabota/hirehi, 1 вакансия = 1
+процесс); волны и решения — в `core/`. Запуск:
+
+```bash
+python core/wave.py 5 --dry   # волна hh: 5 вакансий без сабмита (пауз нет)
+python core/wave.py 5         # боевая волна hh (паузы 8–12/25–35 мин)
+python core/wave.py --status  # капча-очередь hh (waiting_human), без лока
+python core/wave_rabota.py 5  # волна rabota: good_re-фильтр, скор N/A в трекер
+python core/chat_adapter.py   # чаты hh → data/reply-candidates.json
+python core/import_history.py --dry-run   # импорт старой истории откликов
+```
+
+Единственный писатель трекера — `core/tracker.py`; `data/events.jsonl` —
+внутренний журнал воркеров. Личное (ответы анкет, письма, токены,
+hex-id резюме) — в `config/engine-personal.yml` + `config/profile.yml`
++ `config/secrets.yml`, всё вне git; для чистого клона — шаблон
+`examples/engine-personal.yml` (без него воркеры выходят кодом 8 с
+подсказкой, а не traceback). Боевые браузерные профили лежат в
+`profiles/` (вне git) — на новую машину копируются вручную.
 
 ## Безопасность данных
 

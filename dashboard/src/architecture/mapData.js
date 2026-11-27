@@ -6,7 +6,7 @@
 // ============================================================================
 
 export const META = {
-  version: 2,
+  version: 3,
   updated: '2026-11-27',
   note: 'Живёт в ветке feature/architecture-map; обновляется по ходу сессий.',
 }
@@ -320,14 +320,14 @@ export const ROADMAP = [
   { id: 'rm-tests', status: 'open', title: 'Тест-стратегия',
     desc: 'Все решения и действия — под тестами. Сейчас validate.py (23 секции). Развилка: расширять validate.py или переезжать на pytest + фронт-тесты (vitest) для UI.',
     seam: null },
-  { id: 'rm-engine', status: 'queued', title: 'Движок: переезд в careerops-ru',
-    desc: 'РЕШЕНО 27.11: rebuild/ из job-hunt портится в engine/ этого репо; правда об откликах унифицируется — engine вызывает core/tracker.py, events.jsonl остаётся внутренним журналом; боевые профили в profiles/ вне git; история ноябрьских откликов импортируется в трекер; запуск всего с одного места (run.bat + dashboard_api раздаёт dist).',
+  { id: 'rm-engine', status: 'done', title: 'Движок: переезд в careerops-ru',
+    desc: 'ВЫПОЛНЕНО 27.11 (ветка feature/engine-migration): rebuild/ из job-hunt портирован в engine/; правда об откликах унифицирована — движок вызывает core/tracker.py (единственный писатель), events.jsonl — внутренний журнал воркеров; боевые профили в profiles/ вне git; история ноябрьских откликов импортирована в трекер; запуск с одного места (run.bat).',
     seam: 's-engine' },
   { id: 'rm-conveyor', status: 'queued', title: 'Включение конвейера',
     desc: 'Боевой прогон: такты скан→оценка→гейты→отклики. После UI-цикла и решения по движку.',
     seam: 's-cold' },
   { id: 'rm-chat', status: 'queued', title: 'Подключение чат-адаптера',
-    desc: 'read_chats → reply-candidates.json → reply_watch --apply. Замыкает наблюдение.',
+    desc: 'read_chats → reply-candidates.json → reply_watch --apply. Замыкает наблюдение. БЛОКИРУЮЩЕЕ до первого боевого --apply: точный нормализованный матч компании + перстрочное подтверждение (security-рулипг 10 — fuzzy-префикс ловит чужие строки трекера).',
     seam: 's-cold' },
 ]
 
@@ -341,6 +341,7 @@ export const ROADMAP_STATUS = {
 
 // ---- Журнал решений (append-only, датой назад) ------------------------------
 export const DECISIONS = [
+  { date: '2026-11-27', text: 'Движок мигрирован (ветка feature/engine-migration): rebuild/ из job-hunt портирован в engine/ этого репо; трекер core/tracker.py — единственный писатель откликов; боевые профили в profiles/ вне git; история ноябрьских откликов импортирована в трекер. Запуск с одного места: run.bat.' },
   { date: '2026-11-27', text: 'БД: SQLite как производный индекс поверх файлового канона (core/reindex.py → data/index.db, ленивый reindex по mtime). Ноль новых обязательных зависимостей — sqlite3 в стандрибе Python; портируемость: другу достаточно Python + requests/pyyaml. Дополнение: dashboard_api раздаёт собранный dashboard/dist — Node нужен только для разработки интерфейса.' },
   { date: '2026-11-27', text: 'Движок: консолидация в careerops-ru (директива «всё в одном месте, запуск с одного корня»): rebuild/ → engine/, боевые профили локально вне git, канонический писатель откликов — core/tracker.py, история ноября импортируется, старая папка job-hunt остаётся нетронутым архивом.' },
   { date: '2026-11-27', text: 'Следующий фронт — веб-интерфейс: карточки вакансий, тесты, БД. Ветка feature/ui-vacancy-cards создана.' },
