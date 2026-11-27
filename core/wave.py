@@ -1,0 +1,251 @@
+# -*- coding: utf-8 -*-
+"""wave.py — волна откликов hh: Pending пайпа → гейты → движок, ПОСЛЕДОВАТЕЛЬНО.
+
+    python core/wave.py [N] [--dry] [--status]
+
+Правила волны (интерфейс волны 5, заметки ревью волны 3):
+  * один воркер в момент времени: лок ProfileLock(PROFILE_HH, "wave")
+    держится ВСЮ волну, снятие — в finally (параллельных воркеров нет);
+  * кандидаты = parse_pending(hh) минус Events.is_done('hh', vid)
+    (applied/skipped больше не трогаем); нечисловой vid → skip с логом
+    (int(vid)%3 в hh_worker падает на нечисловом — не крах волны);
+  * каждый кандидат — subprocess `python core/gate_runner.py <vid>
+    (--live|--dry)`; письма — короткие движковые, волна ничего не добавляет;
+  * exit 8 воркера = personal-гейт без JSON → СТОП волны с подсказкой
+    «заполни конфиг из examples/» (не считается not_applied);
+  * login_dead / капча (код дошедшего до движка) → СТОП волны;
+    коды 2/3 БЕЗ движка — это гейты gate_runner (skip/maybe), волна идёт дальше;
+  * пауза pacing.hh_* ТОЛЬКО после applied (длинная hh_long_min/max после
+    каждого hh_long_after-го); после последнего кандидата паузы нет;
+    в --dry пауз нет (реальных откликов не было);
+  * --status печатает Events.waiting_human('hh') — единственная поверхность
+    капча-очереди после смерти старого оркестратора (без лока и браузера).
+
+Выход: 0 волна дошла до конца · 2 стоп-капча · 3 стоп-login_dead ·
+8 стоп-personal · 9 лок занят.
+"""
+from __future__ import annotations
+
+import argparse
+import random
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
+
+BASE = Path(__file__).resolve().parents[1]
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
+
+from engine.core.bootstrap import (EVENTS_PATH, PROFILE_HH,  # noqa: E402
+                                   load_engine_config)
+from engine.core.events import Events      # noqa: E402
+from engine.core.locks import ProfileLock  # noqa: E402
+
+GATE_RUNNER = BASE / "core" / "gate_runner.py"
+# gate_runner печатает этот маркер непосредственно перед запуском движка:
+# по нему волна отличает его собственные коды гейтов от кодов движка
+ENGINE_MARKER = "→ движок:"
+
+
+def parse_pending(root: Path, host_filter: str) -> list[dict]:
+    """Pending-строки data/pipeline.md хоста host_filter → [{url, vid?, title}].
+
+    root — корень репо (читается root/data/pipeline.md) либо сам файл пайпа.
+    Берутся только строки `- [ ]` из секции `## Pending` (Processed — нет).
+    host сравнивается по доменным границам: hh.ru матчит www.hh.ru и
+    tyumen.hh.ru, но не rabota.ru. title — 3-е поле через `|` (как в
+    gate_runner); строка без title → title=''. vid — цифры из
+    /vacancy/(\\d+) (hh); записей без vid (нет цифр в пути) волна не катает.
+    Дубли по vid схлопываются (остаётся первое вхождение).
+    """
+    f = root if root.is_file() else root / "data" / "pipeline.md"
+    out: list[dict] = []
+    seen: set[str] = set()
+    in_pending = False
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        s = ln.strip()
+        if s.startswith("## "):
+            in_pending = s[3:].strip().lower() == "pending"
+            continue
+        if not in_pending or not s.startswith("- [ ]"):
+            continue
+        m = re.search(r"https?://[^\s|]+", s)
+        if not m:
+            continue
+        url = m.group(0)
+        hm = re.match(r"https?://([^/]+)", url)
+        host = (hm.group(1) if hm else "").lower()
+        if not (host == host_filter or host.endswith("." + host_filter)
+                or host.startswith(host_filter + ".")):
+            continue
+        parts = [p.strip() for p in s.split("|")]
+        title = parts[2] if len(parts) >= 3 else ""
+        if title == "-":
+            title = ""
+        rec = {"url": url, "title": title}
+        vm = re.search(r"/vacancy/(\d+)", url)
+        if vm:
+            rec["vid"] = vm.group(1)
+        key = rec.get("vid") or url
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rec)
+    return out
+
+
+def exclude_done(candidates: list[dict], events: Events,
+                 platform: str = "hh") -> list[dict]:
+    """Кандидаты минус закрытые: Events.is_done(platform, vid).
+
+    applied/skipped по журналу больше не предлагаются воркеру. Записи без
+    vid проходят насквозь — их отсекает вызывающий (нечисловой vid).
+    """
+    return [c for c in candidates
+            if not (c.get("vid") and events.is_done(platform, str(c["vid"])))]
+
+
+def next_pause(count: int, pacing: dict) -> int:
+    """Секунды паузы после count-го applied ПОДРЯД (вызывать только после applied).
+
+    Обычная — равномерно из [hh_pause_min, hh_pause_max]; после каждого
+    hh_long_after-го (count кратен) — длинная из [hh_long_min, hh_long_max].
+    """
+    lo, hi = pacing["hh_pause_min"], pacing["hh_pause_max"]
+    every = pacing.get("hh_long_after") or 0
+    if count > 0 and every > 0 and count % every == 0:
+        lo, hi = pacing["hh_long_min"], pacing["hh_long_max"]
+    return random.randint(lo, hi)
+
+
+def run_one(vid: str, dry: bool) -> tuple[int, bool]:
+    """Один кандидат: subprocess gate_runner → (exit-код, дошёл-ли-до-движка).
+
+    «Дошёл до движка» определяется по маркеру «→ движок:» в stdout
+    gate_runner: коды его собственных гейтов и коды движка пересекаются
+    (2 = гейт-skip / captcha, 3 = maybe / login_dead) — без маркера волна
+    не может отличить стоп-ситуацию движка от штрафа гейтов.
+    """
+    cmd = [sys.executable, str(GATE_RUNNER), vid, "--dry" if dry else "--live"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
+                           timeout=900, cwd=str(BASE))
+    except subprocess.TimeoutExpired:
+        print("  ✗ таймаут gate_runner (>900с) — кандидат пропущен")
+        return -1, False
+    for ln in (r.stdout or "").strip().splitlines()[-3:]:  # хвост — человеку
+        print(f"  {ln}")
+    return r.returncode, ENGINE_MARKER in (r.stdout or "")
+
+
+def run_wave(todo: list[dict], dry: bool, cfg: dict,
+             _spawn=None, _sleep=None) -> tuple[int, dict]:
+    """Прогнать кандидатов последовательно; лок профиля держит вызывающий.
+
+    Возвращает (exit-код волны, счётчики). Стопы: personal-гейт (8),
+    login_dead (3 у дошедшего до движка), капча (2 у дошедшего). Счёт
+    applied растёт только на код 0 в live; паузы — только после applied
+    и только если кандидаты ещё остались. _spawn/_sleep — швы для тестов.
+    """
+    spawn = _spawn or run_one
+    sleep = _sleep or time.sleep
+    pacing = cfg.get("pacing") or {}
+    st = {"applied": 0, "dry_ok": 0, "already": 0, "gates": 0, "other": 0}
+    for i, c in enumerate(todo):
+        vid, title = str(c.get("vid", "?")), c.get("title", "")
+        print(f"\n=== [{i + 1}/{len(todo)}] hh:{vid} {title}".rstrip())
+        code, ran = spawn(vid, dry)
+        if code == 8:
+            print("\n✗ СТОП волны: нет personal-конфига (exit 8, без JSON)."
+                  "\n  Заполни из examples/: engine-personal.yml, profile.yml,"
+                  " secrets.yml — и перезапусти волну.")
+            return 8, st
+        if ran and code == 3:
+            print("\n✗ СТОП волны: сессия hh мертва (login_dead)."
+                  "\n  Залогинься в профиле browser-profile-hh и перезапусти.")
+            return 3, st
+        if ran and code == 2:
+            print("\n✗ СТОП волны: капча. Ручная очередь: "
+                  "python core/wave.py --status")
+            return 2, st
+        if code == 0:
+            st["dry_ok" if dry else "applied"] += 1
+            if not dry and i + 1 < len(todo):
+                p = next_pause(st["applied"], pacing)
+                print(f"… пауза {p}с после отклика {st['applied']}")
+                sleep(p)
+        elif code == 6:
+            st["already"] += 1
+        elif not ran and code in (2, 3):
+            st["gates"] += 1  # гейты gate_runner отклонили (skip/maybe)
+        else:
+            st["other"] += 1  # not_applied/anti_ai/blocked/invalid/таймаут
+    return 0, st
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="волна откликов hh: Pending → гейты → движок")
+    ap.add_argument("n", nargs="?", type=int, default=None,
+                    help="сколько вакансий откатать "
+                         "(по умолчанию limits.hh_per_wave)")
+    ap.add_argument("--dry", action="store_true",
+                    help="без сабмита (движок в dry-режиме, пауз нет)")
+    ap.add_argument("--status", action="store_true",
+                    help="капча-очередь hh (waiting_human) — без лока")
+    a = ap.parse_args(argv)
+
+    cfg = load_engine_config()
+    ev = Events(EVENTS_PATH)
+
+    if a.status:
+        q = ev.waiting_human("hh")
+        print(f"капча-очередь hh: {len(q)}")
+        for r in q:
+            print(f"  {r.get('ts', '')} vid={r.get('vid')} "
+                  f"{r.get('status')} {r.get('title', '')}")
+        return 0
+
+    limit = a.n if a.n is not None else \
+        (cfg.get("limits") or {}).get("hh_per_wave", 5)
+    if limit < 1:
+        print("✗ N должен быть ≥ 1")
+        return 1
+
+    cands = parse_pending(BASE, "hh.ru")
+    num = []
+    for c in cands:
+        if str(c.get("vid", "")).isdigit():
+            num.append(c)
+        else:
+            # заметка ревью волны 3: нечисловой vid валит int(vid)%3 в
+            # hh_worker — пропускаем с логом, волну не роняем
+            print(f"· skip {c.get('url', '?')}: нечисловой vid")
+    todo = exclude_done(num, ev)[:limit]
+    print(f"волна hh {'DRY' if a.dry else 'БОЙ'}: Pending hh {len(cands)}, "
+          f"к откату {len(todo)} (лимит {limit})")
+    if not todo:
+        return 0
+
+    lock = ProfileLock(PROFILE_HH, "wave")  # на ВСЮ волну, снятие — finally
+    if not lock.acquire():
+        return 9
+    try:
+        code, st = run_wave(todo, a.dry, cfg)
+    except KeyboardInterrupt:
+        print("\n✗ волна прервана (Ctrl+C)")
+        return 130
+    finally:
+        lock.release()
+    print(f"\nИТОГ волны: applied={st['applied']} dry_ok={st['dry_ok']} "
+          f"already={st['already']} гейты={st['gates']} прочее={st['other']}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
