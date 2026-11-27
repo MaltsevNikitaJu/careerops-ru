@@ -2616,6 +2616,165 @@ def t_vitrina_api():
 
 check("jobs-листинг/фильтры/FTS+LIKE/деталь/fetch_jd/роуты", t_vitrina_api)
 
+# Секция Task 1 (human-ui): группы статусов в /api/jobs — реестр
+# STATUS_GROUPS (константа API-модуля; каждый код боевой базы и все
+# писатели канона обязаны попасть ровно в одну группу), статус-фильтр
+# группой (параметризованный SQL IN) и точным кодом, экспорт реестра
+# GET /api/status-groups для самопроверки фронта. Фикстура — tmp-канон
+# через reindex.rebuild (как секции 39/41), боевой index.db не трогаем.
+print("=== 42. Группы статусов: реестр + фильтр группой/кодом ===")
+
+
+def t_status_groups():
+    import shutil
+    import sqlite3
+    import tempfile
+    import yaml
+    from core import reindex as rx
+    from core import dashboard_api as api
+    from core import store
+
+    # --- реестр: 6 групп, код не пуст и не в двух группах; канон
+    # states.yml и статусы писателей скана/инбокса покрыты ---
+    groups = api.STATUS_GROUPS
+    assert list(groups) == ["новая", "оценена", "отклик", "ответ",
+                            "ждёт", "закрыта"], list(groups)
+    seen: dict[str, str] = {}
+    for g, codes in groups.items():
+        assert codes and len(set(codes)) == len(codes), f"{g}: пусто/дубль"
+        for c in codes:
+            assert c not in seen, f"код {c} в двух группах: {seen[c]} и {g}"
+            seen[c] = g
+    states = set(yaml.safe_load(
+        (BASE / "templates" / "states.yml").read_text(encoding="utf-8")
+    )["states"])
+    writers = {"added", "pending", "processed", "skipped_dup",
+               "skipped_expired"} | store.OBSERVATIONAL
+    for c in states | writers:
+        assert c in seen, f"код {c} вне групп (инвентаризация неполна)"
+
+    # --- фикстура: по вакансии на каждый источник статусов ---
+    d = Path(tempfile.mkdtemp())
+    data, reps, jds = d / "data", d / "reports", d / "jds"
+    for p in (data, reps, jds):
+        p.mkdir()
+    (data / "scan-history.tsv").write_text(
+        "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\tlocation\t"
+        "fingerprint\tposted_at\ttrust_score\ttrust_flags\t"
+        "normalized_company\trequisition_id\tlanguage\tlisting_key\t"
+        "closes_at\temployment_type\n"
+        "https://hh.ru/vacancy/700001\t2026-11-27\thh\tСкан-новая\tАльфа\t"
+        "added\t\t\t1795001\t100\t\t\t\tru\thh:700001\t\t\n"
+        "https://hh.ru/vacancy/700002\t2026-11-27\thh\tСкан-скип\tБета\t"
+        "skipped_title\t\t\t1795002\t100\t\t\t\tru\thh:700002\t\t\n",
+        encoding="utf-8")
+    st_list = ("evaluated speculative applied responded assessment interview"
+               " offer hired rejected discarded skip").split()
+    apps = "\n".join(
+        f"| {i} | 2026-11-28 | Фирма{i} | Dev | 4.0/5 | {st} | wave | - |"
+        f" url: https://hh.ru/vacancy/{700004 + i} hh:{700004 + i} |"
+        for i, st in enumerate(st_list, 1))
+    (data / "pipeline.md").write_text(
+        "# Инбокс вакансий\n\n## Pending\n\n"
+        "- [ ] https://hh.ru/vacancy/700003 | Гамма | Инбокс-новая | - | -"
+        " | posted: 2026-11-27\n"
+        + "".join(
+            f"- [ ] https://hh.ru/vacancy/{n} | Фирма{n - 700004} | Dev |"
+            f" - | - | posted: 2026-11-27\n" for n in range(700005, 700016))
+        + "\n## Processed\n\n"
+        "- [x] https://hh.ru/vacancy/700004 | Дельта | Обработана | - | -"
+        " | posted: 2026-11-26\n", encoding="utf-8")
+    (data / "applications.md").write_text(
+        "# Трекер заявок\n\n"
+        "| # | Date | Company | Role | Score | Status | Source | Report | Notes |\n"
+        "|---|------|---------|------|-------|--------|--------|--------|-------|\n"
+        + apps + "\n", encoding="utf-8")
+    (data / "status-log.tsv").write_text(
+        "tracker#\tdate\tfrom\tto\tsource\tnote\n", encoding="utf-8")
+    src = {"pipeline.md": data / "pipeline.md",
+           "scan-history.tsv": data / "scan-history.tsv",
+           "triage-log.tsv": data / "triage-log.tsv",  # нет файла
+           "liveness-checks.tsv": data / "liveness-checks.tsv",  # нет файла
+           "applications.md": data / "applications.md",
+           "status-log.tsv": data / "status-log.tsv",
+           "reports": reps, "jds": jds}
+    db = d / "index.db"
+    st = rx.rebuild(db, src)
+    assert st["jobs"] == 15 and st["jd_texts"] == 0 and st["events"] == 0 \
+        and st["reports"] == 0, st
+    con = sqlite3.connect(str(db))
+    distinct = {r[0] for r in con.execute("SELECT DISTINCT status FROM jobs")}
+    con.close()
+    assert distinct == {"added", "skipped_title", "pending", "processed"} \
+        | states, distinct
+    for c in distinct:
+        assert c in seen, f"статус фикстуры {c} вне групп"
+
+    # --- группы: ожидаемые множества зашиты (не выводятся из реестра),
+    # разбиение без пересечений покрывает витрину целиком ---
+    expect = {
+        "новая": {"hh:700001", "hh:700003"},            # added + pending
+        "оценена": {"hh:700004", "hh:700005"},          # processed+evaluated
+        "отклик": {"hh:700007"},                        # applied
+        "ответ": {"hh:700008", "hh:700011", "hh:700012"},  # resp+offer+hired
+        "ждёт": {"hh:700006", "hh:700009", "hh:700010"},  # spec/assess/interv
+        "закрыта": {"hh:700002", "hh:700013", "hh:700014",
+                    "hh:700015"},          # скип+терминальные-негативные
+    }
+    union: set = set()
+    for g, keys in expect.items():
+        r = api.jobs_list({"status": [g]}, db, reps)
+        got = {i["job_key"] for i in r["items"]}
+        assert r["total"] == len(keys) and got == keys, (g, r["total"], got)
+        assert not got & union, f"группа {g} пересекается с прежними"
+        union |= got
+    assert union == {f"hh:{n}" for n in range(700001, 700016)}, \
+        "группы не покрывают витрину целиком"
+
+    # --- точный код: прежняя семантика (уже НЕ группа) ---
+    for code, key in (("pending", "hh:700003"), ("responded", "hh:700008"),
+                      ("added", "hh:700001")):
+        r = api.jobs_list({"status": [code]}, db, reps)
+        assert r["total"] == 1 and r["items"][0]["job_key"] == key, (code, r)
+
+    # --- несуществующее значение: пустой результат без падения ---
+    for bad in ("no_such_status", "Новая"):  # регистр важен: группы строчные
+        r = api.jobs_list({"status": [bad]}, db, reps)
+        assert r == {"total": 0, "items": []}, (bad, r)
+
+    # --- экспорт реестра: лёгкий эндпоинт отдаёт константу как есть ---
+    routes = api.build_routes()
+    assert "/api/status-groups" in routes, "нет роута /api/status-groups"
+    body = routes["/api/status-groups"]({})
+    assert body == {"groups": api.STATUS_GROUPS}, body
+    assert list(body["groups"]) == list(groups)
+
+    # --- проводной путь: кириллица query доходит до фильтра группой ---
+    orig_fresh, orig_lst = rx.ensure_fresh, api.jobs_list
+    rx.ensure_fresh = lambda *a, **k: False
+    api.jobs_list = lambda q: orig_lst(q, db, reps)
+    try:
+        h = api.Handler.__new__(api.Handler)
+        got = []
+        h._send = lambda code, obj: got.append((code, obj))
+        h._send_file = lambda code, body, ctype: got.append((code, body))
+        h.path = "/api/jobs?status=%D0%BE%D1%82%D0%BA%D0%BB%D0%B8%D0%BA"
+        h.do_GET()  # «отклик» percent-encoded
+        assert got[-1][0] == 200 and got[-1][1]["total"] == 1 and \
+            got[-1][1]["items"][0]["job_key"] == "hh:700007", got[-1]
+    finally:
+        rx.ensure_fresh, api.jobs_list = orig_fresh, orig_lst
+
+    # --- код-гард: IN параметризован плейсхолдерами, не склейкой ---
+    src_api = (BASE / "core" / "dashboard_api.py").read_text(encoding="utf-8")
+    assert "'?' * len(codes)" in src_api, "группа без параметризованного IN"
+    shutil.rmtree(d, ignore_errors=True)
+    return True
+
+
+check("реестр групп/фильтр группой и кодом/экспорт для фронта",
+      t_status_groups)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")

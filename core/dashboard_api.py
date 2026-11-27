@@ -26,7 +26,10 @@ Python-процессом).
   /api/jobs        — витрина вакансий: portal/status/score_min/q/sort/
                      page → {total, items} (колонки jobs + has_jd +
                      has_report; страница 24, q — FTS по JD/титулу либо
-                     LIKE-fallback)
+                     LIKE-fallback); status= принимает точный код (как
+                     раньше) либо имя группы из STATUS_GROUPS
+  /api/status-groups — реестр групп статусов (STATUS_GROUPS как есть);
+                     лёгкий эндпоинт для самопроверки фронта
   /api/job/<key>   — карточка целиком: все поля + jd_text + report +
                      timeline; ?fetch_jd=1 при отсутствии JD тянет его
                      SSR-швом evaluate.fetch_jd_to_archive в jds/
@@ -241,6 +244,42 @@ def triage_counts() -> dict:
 JOBS_PAGE = 24                                  # страница витрины (план)
 _JOB_ROUTE = re.compile(r"^/api/job/([^/]+)$")  # параметрический роут карточки
 
+# Пользовательские группы статусов (план human-ui / rm-lang): ключ — имя
+# группы для status= в /api/jobs и фронта, значение — внутренние коды
+# (множество SQL IN). Инвентаризация кодов: SELECT DISTINCT status по
+# боевой data/index.db (added, skipped_title) + все писатели канона —
+# scan.py/check_liveness.py → scan-history.tsv (added, skipped_dup,
+# skipped_expired, skipped_* из store.OBSERVATIONAL), reindex.
+# _pipeline_rows → pipeline.md (pending, processed), templates/states.yml
+# → applications.md (11 состояний; статус заявки каноничнее статуса
+# скана). Каждый код индекса входит РОВНО в одну группу:
+#   новая   — из скана/инбокса, оценки ещё нет (added, pending)
+#   оценена — прошла оценку: отчёт или обработанный инбокс (evaluated,
+#             processed)
+#   отклик  — отклик отправлен (applied)
+#   ответ   — работодатель вовлечён: ответ/этапы/оффер/найм (responded,
+#             offer, hired) — оффер это успех, не «закрыта» (микрофикс
+#             ревью волны)
+#   ждёт    — «Ждёт тебя»: следующий шаг наш — присматриваемся, тестовое,
+#             интервью (speculative, assessment, interview)
+#   закрыта — терминальные негативные состояния (rejected/discarded/
+#             skip) + скан-скипы skipped_*: воронку не продолжают
+# Вне групп осознанно: статусы engine events.jsonl (captcha, need_human,
+# blocked, anti_ai, …) — другой журнал, индексом не читается (reindex.
+# _collect); появится такой код в jobs.status — он останется без группы,
+# фильтр по нему по-прежнему работает точным матч status=<код>.
+STATUS_GROUPS: dict[str, list[str]] = {
+    "новая": ["added", "pending"],
+    "оценена": ["evaluated", "processed"],
+    "отклик": ["applied"],
+    "ответ": ["responded", "offer", "hired"],
+    "ждёт": ["speculative", "assessment", "interview"],
+    "закрыта": ["rejected", "discarded", "skip",
+                "skipped_title", "skipped_dup", "skipped_expired",
+                "skipped_location", "skipped_age", "skipped_salary",
+                "skipped_content", "skipped_no_apply"],
+}
+
 
 def _one(q: dict, name: str) -> str:
     """Первое значение query-параметра (нет/пусто → '').
@@ -299,7 +338,8 @@ def jobs_list(q: dict, db_path: Path | None = None,
               reports_dir: Path | None = None) -> dict:
     """Витрина: {total, items} по jobs c фильтрами/поиском/пагинацией.
 
-    portal/status — равенство; score_min — «>=»; q — FTS по JD-тексту
+    portal — равенство; status — точный код ИЛИ имя группы STATUS_GROUPS
+    (SQL IN, параметризованно); score_min — «>=»; q — FTS по JD-тексту
     (префикс-токены) + LIKE по титулу, при выключенном FTS — LIKE по
     title и jd_texts.raw; sort posted|score (мусор → posted), свежие
     сверху; page с 1, по JOBS_PAGE позиций. items — колонки jobs +
@@ -317,8 +357,13 @@ def jobs_list(q: dict, db_path: Path | None = None,
         params.append(portal)
     status = _one(q, "status")
     if status:
-        where.append("status = ?")
-        params.append(status)
+        codes = STATUS_GROUPS.get(status)
+        if codes:  # имя группы → параметризованный IN (?, ?, ...)
+            where.append(f"status IN ({','.join('?' * len(codes))})")
+            params.extend(codes)
+        else:      # точный код — прежнее поведение (неизвестное → пусто)
+            where.append("status = ?")
+            params.append(status)
     score_min = _one(q, "score_min")
     if score_min:
         try:
@@ -435,6 +480,7 @@ def job_detail(job_key: str, q: dict, db_path: Path | None = None,
 def build_routes() -> dict:
     return {
         "/api/jobs": lambda q: jobs_list(q),
+        "/api/status-groups": lambda q: {"groups": STATUS_GROUPS},
         "/api/overview": lambda q: {
             "funnel": funnel(), "velocity": velocity(),
             "pipeline": pipeline_counts(), "scan": {
