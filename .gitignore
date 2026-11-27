@@ -6,6 +6,11 @@ cv.md
 article-digest.md
 modes/_brief.md
 
+# === Движок откликов: личное и боевые артефакты ===
+config/engine-personal.yml
+profiles/
+output/screenshots/
+
 # === Боевые данные конвейера (личная история поиска) ===
 data/
 reports/

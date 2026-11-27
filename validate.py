@@ -784,6 +784,79 @@ def t_dashboard_app():
 
 check("фронт: темы/тултипы/токены/дисклеймер", t_dashboard_app)
 
+print("=== 24. Движок откликов: конфиг-каркас ===")
+
+
+def t_engine_config():
+    f = BASE / "config" / "engine.yml"
+    assert f.exists(), "config/engine.yml нет"
+    text = f.read_text(encoding="utf-8")
+    for bad in ("candidate", "resume_id", "x_token"):
+        assert bad not in text, f"личный ключ {bad!r} в публичном engine.yml"
+    cfg = yaml.safe_load(text)
+    pc = cfg["pacing"]
+    for k in ("hh_pause_min", "hh_pause_max", "hh_long_after",
+              "hh_long_min", "hh_long_max", "hirehi_extract"):
+        assert isinstance(pc[k], int), f"pacing.{k} не int"
+    assert isinstance(pc["rabota_pause"], list) and \
+        len(pc["rabota_pause"]) == 2 and \
+        all(isinstance(x, int) for x in pc["rabota_pause"]), "rabota_pause"
+    lm = cfg["limits"]
+    assert isinstance(lm["hh_per_wave"], int) and \
+        isinstance(lm["rabota_per_wave"], int), "limits не int"
+    q = cfg["rabota"]["queries"]
+    assert isinstance(q, list) and q and \
+        all(isinstance(x, str) for x in q), "rabota.queries"
+    for k in ("scam_title_re", "skip_context_re", "anti_ai_re",
+              "radio_pref_re", "kz_markers", "rabota_good_re"):
+        v = cfg.get(k)
+        assert isinstance(v, list) and v and \
+            all(isinstance(x, str) for x in v), f"{k} не непустой список строк"
+        for pat in v:
+            re.compile(pat)  # каждый паттерн — валидный regex
+    return True
+
+
+check("engine.yml: схема/regex-валидны/личных ключей нет", t_engine_config)
+
+print("=== 25. Защитный аудит: личное не в git ===")
+
+# Литералы ника и фамилии собраны конкатенацией: validate.py сам трекается
+# аудитом и не должен содержать их целиком (иначе гвард трипгерит сам себя).
+PERSONAL_PATTERNS: list[tuple[str, str]] = [
+    ("phone", r"\+7[\s\d()-]{10,}"),
+    ("tg", "@" + "malt" + "sev" + r"\w*"),
+    # 38, а не 40: реальные hex-id резюме hh — 38 символов (проверено
+    # негатив-тестом: {40,} собственный id кандидата не ловит)
+    ("resume_hex", r"\b[0-9a-f]{38,}\b"),
+    ("x_token", r"x_token['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9]{24,}"),
+    ("fullname", "Мал" + "ьцев"),
+]
+AUDIT_EXTS = {".py", ".yml", ".md", ".js", ".jsx"}
+
+
+def tracked_files() -> list[Path]:
+    import subprocess
+    r = subprocess.run(["git", "ls-files"], cwd=BASE,
+                       capture_output=True, text=True, check=True)
+    return [BASE / line for line in r.stdout.splitlines() if line]
+
+
+def t_no_personal():
+    hits = []
+    for f in tracked_files():
+        if f.suffix not in AUDIT_EXTS:
+            continue
+        text = f.read_text(encoding="utf-8", errors="replace")
+        for name, pat in PERSONAL_PATTERNS:
+            if re.search(pat, text):
+                hits.append(f"{f.relative_to(BASE)}: {name}")
+    assert not hits, f"утечки в tracked-файлах: {hits}"
+    return True
+
+
+check("tracked-файлы без телефона/ника/токена/hex/фамилии", t_no_personal)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")

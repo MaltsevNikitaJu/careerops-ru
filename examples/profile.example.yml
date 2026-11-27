@@ -3,7 +3,7 @@
 
 candidate:
   full_name: "Иван Иванов"
-  phone: "+7 000 000-00-00"
+  phone: "+7 XXX XXX-XX-XX"
   email: "ivan@example.com"
   telegram: "@username"
   github: "github.com/username"
@@ -12,6 +12,8 @@ candidate:
   years_of_experience: 1
   hh_resume_frontend: "xxxxxxxx"    # id резюме hh (Frontend)
   hh_resume_fullstack: "yyyyyyyy"   # id резюме hh (Fullstack)
+  hh_resume_front: "EXAMPLE_HEX_RESUME_ID"    # полный hex-id (движок откликов)
+  hh_resume_full: "EXAMPLE_HEX_RESUME_ID"     # полный hex-id (движок откликов)
 
 target_roles:
   primary:
