@@ -26,8 +26,17 @@ class ProfileLock:
                         print(f"LOCK ЗАНЯТ PID {old} — отказ. "
                               f"Убей: taskkill /PID {old} /F")
                         return False
-                    except (ProcessLookupError, ValueError, OSError):
-                        pass  # процесс мёртв — лок протух
+                    except (ProcessLookupError, ValueError):
+                        pass  # PID не существует / мусор — лок протух
+                    except PermissionError:
+                        # процесс жив, но доступа к нему нет (чужой/повышенный):
+                        # fail-closed — чужой живой лок НЕ перезаписываем
+                        print(f"LOCK ЗАНЯТ PID {old} (нет доступа) — отказ. "
+                              f"Убей: taskkill /PID {old} /F")
+                        return False
+                    except OSError:
+                        # Windows: мёртвый PID даёт OSError(22) — протух
+                        pass
             except Exception:
                 pass
         self.lock.write_text(str(os.getpid()))

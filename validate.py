@@ -1066,6 +1066,24 @@ def t_engine_locks():
     (d / ".lock-junk").write_text("не-pid", encoding="utf-8")
     assert ProfileLock(d, name="junk").acquire() is True, \
         "мусор в локе должен перезаписываться"
+    # fail-closed (security-фикс): живой-но-недоступный PID — os.kill кидает
+    # PermissionError → acquire отказывает и НЕ перезаписывает чужой лок
+    import engine.core.locks as locks_mod
+    (d / ".lock-guarded").write_text("4242", encoding="utf-8")
+    real_kill = os.kill
+
+    def _deny(pid, sig):
+        raise PermissionError(5, "Отказано в доступе")
+
+    locks_mod.os.kill = _deny
+    try:
+        lg = ProfileLock(d, name="guarded")
+        assert lg.acquire() is False, "недоступный живой PID должен отказывать"
+        assert (d / ".lock-guarded").read_text(encoding="utf-8") == "4242", \
+            "чужой живой лок перезаписан (fail-open)"
+        assert lg.held is False
+    finally:
+        locks_mod.os.kill = real_kill
     with ProfileLock(d, name="ctx") as lc:
         assert lc.held is True and (d / ".lock-ctx").exists()
     assert not (d / ".lock-ctx").exists(), "выход из with не снял лок"
