@@ -27,6 +27,13 @@ export const STATUS_RU = {
   skip: 'Пропущена',
   skipped: 'Пропущена',
   skipped_title: 'Пропущена',
+  skipped_dup: 'Дубликат',
+  skipped_expired: 'Устарела',
+  skipped_location: 'Не наш город',
+  skipped_age: 'Не наш опыт',
+  skipped_salary: 'Не наша вилка',
+  skipped_content: 'Не по содержанию',
+  skipped_no_apply: 'Без отклика',
   waiting_user: 'Ждёт тебя',
   need_human: 'Ждёт тебя',
   stale: 'Устарела',
@@ -38,8 +45,10 @@ export const STATUS_TONE = {
   applied: 'good', responded: 'good', assessment: 'good',
   interview: 'good', offer: 'good', hired: 'good',
   evaluated: 'info', speculative: 'info', processed: 'info',
-  rejected: 'muted', discarded: 'muted', skip: 'muted',
-  skipped: 'muted', skipped_title: 'muted', stale: 'muted',
+  rejected: 'muted', discarded: 'muted', skip: 'muted', stale: 'muted',
+  skipped: 'muted', skipped_title: 'muted', skipped_dup: 'muted',
+  skipped_expired: 'muted', skipped_location: 'muted', skipped_age: 'muted',
+  skipped_salary: 'muted', skipped_content: 'muted', skipped_no_apply: 'muted',
 }
 
 // Человекоческий бейдж статуса; неизвестный код — как есть.

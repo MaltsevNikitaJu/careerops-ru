@@ -114,7 +114,10 @@ export default function JobDetail({ jobKey }) {
                 )}
               </div>
               <div className="jb-d-meta">
-                {j.posted && <span>опубликована {j.posted}</span>}
+                {j.posted && (
+                  <span>{(j.job_key || '').startsWith('trk:')
+                    ? `заявка от ${j.posted}` : `опубликована ${j.posted}`}</span>
+                )}
                 {j.first_seen && <span>в индексе с {j.first_seen}</span>}
               </div>
             </header>
