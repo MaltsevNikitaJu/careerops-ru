@@ -1,0 +1,30 @@
+# states.yml — канонический жизненный цикл заявки (RU + алиасы)
+# В Status-ячейке трекера — РОВНО одно каноническое значение; даты живут в ledger.
+
+states:
+  evaluated:   { rank: 1, terminal: false, ru: "Оценена" }
+  speculative: { rank: 1, terminal: false, ru: "Присматриваюсь" }
+  applied:     { rank: 2, terminal: false, ru: "Отклик" }
+  responded:   { rank: 3, terminal: false, ru: "Есть ответ" }
+  assessment:  { rank: 3, terminal: false, ru: "Тестовое/анкета" }
+  interview:   { rank: 4, terminal: false, ru: "Интервью" }
+  offer:       { rank: 5, terminal: true,  ru: "Оффер" }
+  hired:       { rank: 6, terminal: true,  ru: "Найм" }
+  rejected:    { rank: 0, terminal: true,  ru: "Отказ" }
+  discarded:   { rank: 0, terminal: true,  ru: "Слил" }
+  skip:        { rank: 0, terminal: true,  ru: "Скип" }
+
+# Алиасы нормализуются к канону (classifyReply → set-status)
+aliases:
+  отказ: rejected
+  "не подошли": rejected
+  "к сожалению": rejected
+  "ваша кандидатура": rejected
+  интервью: interview
+  "приглашаем на собеседование": interview
+  "созвон": interview
+  оффер: offer
+  "предлагаем": offer
+  тестовое: assessment
+  анкета: assessment
+  квитанция: responded   # «рассмотрим ваше резюме» — авто-ответ

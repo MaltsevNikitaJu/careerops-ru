@@ -1,0 +1,42 @@
+# === Персональные данные и креды — НИКОГДА в git ===
+config/profile.yml
+config/secrets.yml
+config/cv-facts.json
+cv.md
+article-digest.md
+modes/_brief.md
+
+# === Боевые данные конвейера (личная история поиска) ===
+data/
+reports/
+jds/
+output/
+interview-prep/
+_research/
+browser-profile/
+
+# Волны откликов и кандидаты ответов
+*.overflow.pdf
+reply-candidates.json
+
+# === Секреты в любом месте (страховка) ===
+*.pem
+*.key
+.env
+.env.*
+
+# === Python ===
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# === Дашборд ===
+dashboard/node_modules/
+dashboard/dist/
+
+# === Скрины/мусор ===
+*.png
+.playwright-mcp/
+.DS_Store
+Thumbs.db

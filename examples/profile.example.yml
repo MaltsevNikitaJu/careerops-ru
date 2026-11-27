@@ -1,0 +1,49 @@
+# Шаблон профиля. Скопируй в config/profile.yml и заполни своими данными.
+# profile.yml в .gitignore — персональные данные не попадают в git.
+
+candidate:
+  full_name: "Иван Иванов"
+  phone: "+7 000 000-00-00"
+  email: "ivan@example.com"
+  telegram: "@username"
+  github: "github.com/username"
+  city: "Город"
+  birth_date: "1900-01-01"
+  years_of_experience: 1
+  hh_resume_frontend: "xxxxxxxx"    # id резюме hh (Frontend)
+  hh_resume_fullstack: "yyyyyyyy"   # id резюме hh (Fullstack)
+
+target_roles:
+  primary:
+    - archetype: frontend
+      fit: primary
+      keywords: [vue, typescript, javascript, фронтенд, frontend, react, spa]
+  secondary:
+    - archetype: fullstack
+      fit: secondary
+      keywords: [fullstack, фуллстек, php, битрикс, bitrix, 1с-битрикс, веб]
+  adjacent: []
+
+narrative:
+  headline: "Frontend-разработчик → расту в фуллстек"
+  proof_points:
+    - "Доказательство 1 с метрикой"
+    - "Доказательство 2 с метрикой"
+
+compensation:
+  currency: RUB
+  minimum: 100000            # флор: ниже — не откликаться (dealbreaker)
+
+score_thresholds:
+  strong_apply: 4.5
+  apply: 4.0
+  maybe: 3.5
+  skip: 3.0
+
+followup_cadence:
+  units: days
+  first: 7
+  repeat: 7
+
+location:
+  remote_only: true

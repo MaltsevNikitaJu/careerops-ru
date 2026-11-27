@@ -1,0 +1,302 @@
+import React from 'react'
+import {
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
+  Tooltip, Cell, AreaChart, Area, ReferenceLine, LabelList,
+} from 'recharts'
+import { useApi } from './api.js'
+
+const STAGES = [
+  ['evaluated', 'оценено'],
+  ['applied', 'отклики'],
+  ['responded', 'ответы'],
+  ['interview', 'интервью'],
+  ['offer', 'офферы'],
+]
+const PORTAL_NAMES = {
+  hh: 'hh.ru', rabota: 'rabota.ru', hirehi: 'hirehi', habr: 'Хабр.Карьера',
+  vakradar: 'vakradar', dreamjob: 'dreamjob',
+}
+const THRESHOLDS = [
+  [4.5, 'strong_apply'], [4.0, 'apply'], [3.5, 'maybe'], [3.0, 'skip'],
+]
+
+function Tip({ active, payload, label }) {
+  if (!active || !payload?.length) return null
+  return (
+    <div className="chart-tip">
+      <div className="t-label">{label ?? payload[0].payload.name}</div>
+      {payload.map((p) => (
+        <div key={p.dataKey}>{p.name}: <b>{p.value}</b></div>
+      ))}
+    </div>
+  )
+}
+
+function Tile({ label, value, note }) {
+  return (
+    <div className="tile">
+      <div className="label">{label}</div>
+      <div className="value">{value}</div>
+      {note ? <div className="note">{note}</div> : null}
+    </div>
+  )
+}
+
+function FunnelCard({ f }) {
+  const data = STAGES.map(([k, ru]) => ({ name: ru, v: f?.[k] ?? 0 }))
+  const ord = ['var(--ordinal-1)', 'var(--ordinal-2)', 'var(--ordinal-3)',
+    'var(--ordinal-4)', 'var(--ordinal-5)']
+  return (
+    <div className="card">
+      <h2>Воронка (ever)</h2>
+      <p className="sub">максимальная стадия по заявке; конвейер
+        выключен на время стройки — нули честные</p>
+      <ResponsiveContainer width="100%" height={190}>
+        <BarChart data={data} layout="vertical" margin={{
+          top: 0, right: 44, bottom: 0, left: 0 }}>
+          <XAxis type="number" hide
+            domain={[0, (max) => Math.max(max || 0, 5)]} />
+          <YAxis type="category" dataKey="name" width={78} axisLine={false}
+            tickLine={false} tick={{ fill: 'var(--text-secondary)',
+              fontSize: 12.5 }} />
+          <Tooltip content={<Tip />} cursor={{ fill:
+            'var(--series-1-wash)' }} />
+          <Bar dataKey="v" name="заявок" barSize={18} minPointSize={3}
+            radius={[0, 4, 4, 0]}>
+            {data.map((_, i) => <Cell key={i} fill={ord[i]} />)}
+            <LabelList dataKey="v" position="right" style={{
+              fill: 'var(--text-secondary)', fontSize: 12 }} />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+function SourcesCard({ s }) {
+  const rows = Object.entries(s?.portals ?? {})
+    .map(([p, c]) => ({ name: PORTAL_NAMES[p] ?? p, v: c.total ?? 0,
+      alive: c.added ?? 0 }))
+    .sort((a, b) => b.v - a.v)
+  return (
+    <div className="card">
+      <h2>Источники</h2>
+      <p className="sub">всего записей в scan-history по борду;
+        в скобках — живые (added)</p>
+      <ResponsiveContainer width="100%" height={190}>
+        <BarChart data={rows} layout="vertical" margin={{
+          top: 0, right: 44, bottom: 0, left: 0 }}>
+          <XAxis type="number" hide
+            domain={[0, (max) => Math.max(max || 0, 1)]} />
+          <YAxis type="category" dataKey="name" width={104} axisLine={false}
+            tickLine={false} tick={{ fill: 'var(--text-secondary)',
+              fontSize: 12.5 }} />
+          <Tooltip content={<Tip />} cursor={{ fill:
+            'var(--series-1-wash)' }} />
+          <Bar dataKey="v" name="записей" fill="var(--series-1)"
+            barSize={16} radius={[0, 4, 4, 0]}>
+            <LabelList dataKey="v" position="right" style={{
+              fill: 'var(--text-secondary)', fontSize: 12 }} />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+      <table className="tbl">
+        <thead><tr><th>Борд</th><th>Всего</th><th>Живые</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.name}><td>{r.name}</td><td>{r.v}</td><td>{r.alive}</td></tr>
+        ))}</tbody>
+      </table>
+    </div>
+  )
+}
+
+function ScoresCard({ s }) {
+  const rows = (s?.reports ?? []).map((r) => ({
+    name: `#${r.num} ${r.slug}`, v: r.score, decision: r.decision,
+  }))
+  return (
+    <div className="card">
+      <h2>Скоры отчётов</h2>
+      <p className="sub">оценка A–G; пороги: 4.5 strong_apply ·
+        4.0 apply · 3.5 maybe · 3.0 skip</p>
+      {rows.length === 0
+        ? <div className="empty">отчётов пока нет</div>
+        : <ResponsiveContainer width="100%" height={186}>
+          <BarChart data={rows} layout="vertical" margin={{
+            top: 8, right: 50, bottom: 0, left: 0 }}>
+            <XAxis type="number" domain={[0, 5]}
+              tick={{ fill: 'var(--text-muted)', fontSize: 11 }}
+              tickLine={false} axisLine={{ stroke: 'var(--axis)' }}
+              ticks={[0, 1, 2, 3, 3.5, 4, 4.5, 5]} />
+            <YAxis type="category" dataKey="name" width={128}
+              axisLine={false} tickLine={false}
+              tick={{ fill: 'var(--text-secondary)', fontSize: 12.5 }} />
+            <Tooltip content={<Tip />} cursor={{ fill:
+              'var(--series-1-wash)' }} />
+            {THRESHOLDS.map(([t]) => (
+              <ReferenceLine key={t} x={t} stroke="var(--axis)"
+                strokeDasharray="3 3" />
+            ))}
+            <Bar dataKey="v" name="score" fill="var(--series-1)"
+              barSize={16} radius={[0, 4, 4, 0]}>
+              <LabelList dataKey="v" position="right" style={{
+                fill: 'var(--text-secondary)', fontSize: 12 }} />
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>}
+      {rows.length > 0 && (
+        <table className="tbl">
+          <thead><tr><th>Отчёт</th><th>Score</th><th>Решение</th></tr></thead>
+          <tbody>{(s?.reports ?? []).map((r) => (
+            <tr key={r.num}><td>#{r.num} {r.slug}</td><td>{r.score}</td>
+              <td>{r.decision}</td></tr>
+          ))}</tbody>
+        </table>)}
+    </div>
+  )
+}
+
+function TimelineCard({ s }) {
+  const days = s?.by_day ?? []
+  return (
+    <div className="card">
+      <h2>Ингест по дням</h2>
+      <p className="sub">новые записи scan-history за день скана</p>
+      {days.length === 0
+        ? <div className="empty">сканов пока не было</div>
+        : <ResponsiveContainer width="100%" height={170}>
+          <AreaChart data={days} margin={{
+            top: 8, right: 14, bottom: 0, left: -18 }}>
+            <CartesianGrid stroke="var(--grid)" vertical={false} />
+            <XAxis dataKey="date" tick={{ fill: 'var(--text-muted)',
+              fontSize: 11 }} axisLine={{ stroke: 'var(--axis)' }}
+              tickLine={false} />
+            <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }}
+              axisLine={false} tickLine={false}
+              tickFormatter={(v) => (v >= 1000 ? `${v / 1000}K` : v)} />
+            <Tooltip content={<Tip />} />
+            <defs>
+              <linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--series-1)"
+                  stopOpacity={0.18} />
+                <stop offset="100%" stopColor="var(--series-1)"
+                  stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+            <Area type="monotone" dataKey="count" name="записей"
+              stroke="var(--series-1)" strokeWidth={2} fill="url(#wash)" />
+          </AreaChart>
+        </ResponsiveContainer>}
+    </div>
+  )
+}
+
+function TableCard({ title, sub, head, rows, empty }) {
+  return (
+    <div className="card">
+      <h2>{title}</h2>
+      <p className="sub">{sub}</p>
+      {rows.length === 0
+        ? <div className="empty">{empty}</div>
+        : <table className="tbl">
+          <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <tbody>{rows}</tbody>
+        </table>}
+    </div>
+  )
+}
+
+export default function App() {
+  const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
+    '/api/scores', '/api/ghosts', '/api/followups', '/api/events'])
+  const [theme, setTheme] = React.useState(() =>
+    localStorage.getItem('theme') ||
+    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+  React.useEffect(() => {
+    if (theme === 'system') document.documentElement
+      .removeAttribute('data-theme')
+    else document.documentElement.dataset.theme = theme
+    localStorage.setItem('theme', theme)
+  }, [theme])
+  const ov = data['/api/overview']
+  const has = Boolean(ov)
+  return (
+    <div className="app">
+      <div className="topbar">
+        <h1>careerops-ru · монитор</h1>
+        <span className="sub">ADVISORY ONLY — числа для решений,
+          не приказы</span>
+        <span className="spacer" />
+        <button className="theme-btn" onClick={() =>
+          setTheme(theme === 'dark' ? 'light' : 'dark')}>
+          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
+        </button>
+      </div>
+
+      {err && <div className="banner-off">API недоступен: {err}<br />
+        Запусти <b>python core/dashboard_api.py</b></div>}
+
+      {has && (
+        <>
+          <div className="banner-off">
+            <b>Режим стройки:</b> конвейер откликов выключен — воронка
+            и трекер честно пустые. Ингест и оценка работают.
+          </div>
+          <div className="kpi-row">
+            <Tile label="Пул скана" value={ov.scan.total}
+              note="всего записей" />
+            <Tile label="Pending" value={ov.pipeline.pending}
+              note="ждут триажа" />
+            <Tile label="Processed" value={ov.pipeline.processed}
+              note="отработано" />
+            <Tile label="Триаж" value={ov.triage.total ?? 0}
+              note="вердиктов" />
+            <Tile label="Отчёты" value={ov.reports}
+              note="полная оценка" />
+            <Tile label="Ghost-кластеры" value={ov.ghost_clusters}
+              note="репосты ≤90 дней" />
+            <Tile label="Follow-up due" value={ov.followups_due}
+              note="пины к отправке" />
+          </div>
+          <div className="grid-2">
+            <FunnelCard f={ov.funnel} />
+            <SourcesCard s={data['/api/sources']} />
+            <ScoresCard s={data['/api/scores']} />
+            <TimelineCard s={data['/api/scans']} />
+          </div>
+          <TableCard title="Ghost-репосты" sub="кластеры одинаковых
+            вакансий одного работодателя" head={['Комп', 'Появлений',
+            'Хостов', 'Спан']}
+            rows={(data['/api/ghosts']?.clusters ?? []).map((c, i) => (
+              <tr key={i}>
+                <td>{c.company || '?'} — {c.title}</td>
+                <td>{(c.urls || []).length}</td>
+                <td>{[...new Set((c.urls || []).map((u) => {
+                  try { return new URL(u).host } catch { return u }
+                }))].join(', ')}</td>
+                <td>{c.span_days} дн</td></tr>
+            ))}
+            empty="кластеров нет — repost-детектор чист" />
+          <TableCard title="Follow-up" sub="пины, которым пора"
+            head={['#', 'Due', 'Строка']}
+            rows={(data['/api/followups']?.due ?? []).map((f) => (
+              <tr key={f.num}><td>{f.num}</td><td>{f.due}</td>
+                <td>{f.raw}</td></tr>
+            ))}
+            empty="просроченных пинов нет" />
+          <TableCard title="События трекера" sub="ledger (последние)"
+            head={['#', 'Дата', 'Из', 'В']}
+            rows={(data['/api/events']?.events ?? []).map((e, i) => (
+              <tr key={i}><td>{e.num}</td><td>{e.date}</td>
+                <td>{e.from}</td><td>{e.to}</td></tr>
+            ))}
+            empty="событий нет — конвейер выключен (стройка)" />
+        </>
+      )}
+      <footer className="f">
+        данные: scan-history.tsv · pipeline.md · reports/*.md ·
+        status-log.tsv · follow-ups.md — через core/dashboard_api.py
+      </footer>
+    </div>
+  )
+}

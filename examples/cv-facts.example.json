@@ -1,0 +1,7 @@
+{
+  "known_employers": ["Компания1", "Компания2"],
+  "allow_metrics": ["1000 пользователей"],
+  "allow_facts": [],
+  "forbidden_phrases": [],
+  "warn_phrases": []
+}

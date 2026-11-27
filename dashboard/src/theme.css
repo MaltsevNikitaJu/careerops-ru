@@ -1,0 +1,135 @@
+/* Токены палитры — референс dataviz (light/dark выбранные шаги) */
+:root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface-1: #fcfcfb;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.1);
+  --series-1: #2a78d6;      /* blue — магнитуда/одна серия */
+  --series-1-wash: rgba(42, 120, 214, 0.1);
+  --good: #006300;
+  --warn-ink: #8a6100;
+  --ordinal-1: #86b6ef;  /* 250 */ --ordinal-2: #5598e7; /* 350 */
+  --ordinal-3: #2a78d6;  /* 450 */ --ordinal-4: #1c5cab; /* 550 */
+  --ordinal-5: #184f95;  /* 600 */
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface-1: #1a1a19;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255, 255, 255, 0.1);
+    --series-1: #3987e5;
+    --series-1-wash: rgba(57, 135, 229, 0.1);
+    --good: #0ca30c;
+    --warn-ink: #fab219;
+    --ordinal-1: #184f95;  /* 600 */ --ordinal-2: #256abf; /* 500 */
+    --ordinal-3: #3987e5;  /* 400 */ --ordinal-4: #5598e7; /* 350 */
+    --ordinal-5: #86b6ef;  /* 250 */
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface-1: #1a1a19;
+  --text-primary: #f0efec;
+  --text-secondary: #c3c2b7;
+  --text-muted: #898781;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.1);
+  --series-1: #3987e5;
+  --series-1-wash: rgba(57, 135, 229, 0.1);
+  --good: #0ca30c;
+  --warn-ink: #fab219;
+  --ordinal-1: #184f95; --ordinal-2: #256abf; --ordinal-3: #3987e5;
+  --ordinal-4: #5598e7; --ordinal-5: #86b6ef;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--page);
+  color: var(--text-primary);
+  font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.app { max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }
+.topbar {
+  display: flex; align-items: baseline; gap: 14px; margin-bottom: 22px;
+}
+.topbar h1 { font-size: 19px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+.topbar .sub { color: var(--text-secondary); font-size: 13px; }
+.topbar .spacer { flex: 1; }
+.theme-btn {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 8px; padding: 5px 12px;
+  font: inherit; cursor: pointer;
+}
+.theme-btn:hover { color: var(--text-primary); }
+
+.kpi-row {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px; margin-bottom: 16px;
+}
+.tile {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 12px; padding: 14px 16px 12px;
+}
+.tile .label { color: var(--text-secondary); font-size: 12.5px; }
+.tile .value { font-size: 26px; font-weight: 600; margin-top: 2px; }
+.tile .note { color: var(--text-muted); font-size: 11.5px; margin-top: 2px; }
+
+.grid-2 {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+}
+@media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+.card {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 12px; padding: 16px 16px 8px; margin-bottom: 12px;
+}
+.card h2 {
+  font-size: 14px; font-weight: 600; margin: 0 0 2px;
+}
+.card .sub { color: var(--text-muted); font-size: 12px; margin: 0 0 10px; }
+
+table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th {
+  text-align: left; color: var(--text-muted); font-weight: 500;
+  padding: 4px 10px 6px 0; border-bottom: 1px solid var(--grid);
+  font-variant-numeric: tabular-nums;
+}
+.tbl td {
+  padding: 5px 10px 5px 0; border-bottom: 1px solid var(--grid);
+  font-variant-numeric: tabular-nums; color: var(--text-secondary);
+}
+.tbl td:first-child { color: var(--text-primary); }
+.empty {
+  color: var(--text-muted); font-size: 12.5px; padding: 8px 0 14px;
+}
+
+.chart-tip {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12.5px;
+  color: var(--text-primary); box-shadow: 0 4px 14px rgba(0,0,0,.12);
+}
+.chart-tip .t-label { color: var(--text-secondary); margin-bottom: 2px; }
+
+.banner-off {
+  border: 1px solid var(--grid); border-radius: 10px;
+  color: var(--text-secondary); font-size: 12.5px;
+  padding: 9px 14px; margin-bottom: 14px; background: var(--surface-1);
+}
+.banner-off b { color: var(--text-primary); font-weight: 600; }
+footer.f {
+  color: var(--text-muted); font-size: 11.5px; margin-top: 20px;
+}
