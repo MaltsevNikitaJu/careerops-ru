@@ -138,7 +138,7 @@ def t_headers():
     assert len(cols) == 17, f"scan-history: {len(cols)} колонок (нужно 17)"
     assert cols[0] == "url" and cols[5] == "status" and cols[4] == "company"
     sl = (BASE / "data" / "status-log.tsv").read_text(encoding="utf-8")
-    assert sl.rstrip("\n").split("\t") == \
+    assert sl.splitlines()[0].split("\t") == \
         ["tracker#", "date", "from", "to", "source", "note"]
     apps = (BASE / "data" / "applications.md").read_text(encoding="utf-8")
     assert "| # | Date | Company | Role | Score | Status | Source | Report | Notes |" in apps
@@ -1997,8 +1997,10 @@ def t_reindex():
         "| # | Date | Company | Role | Score | Status | Source | Report | Notes |\n"
         "|---|------|---------|------|-------|--------|--------|--------|-------|\n"
         "| 3 | 2026-11-21 | Альфа | Frontend | 4.6/5 | responded | wave | "
-        "001-alpha | url: https://hh.ru/vacancy/777777 hh:777777 |\n",
-        encoding="utf-8")
+        "001-alpha | url: https://hh.ru/vacancy/777777 hh:777777 |\n"
+        "| 9 | 2026-11-05 | Омега | Историческая роль | N/A | applied | "
+        "import | - | import_status=отклик; hh:555555 |\n"
+        , encoding="utf-8")
     (data / "status-log.tsv").write_text(
         "tracker#\tdate\tfrom\tto\tsource\tnote\n"
         "3\t2026-11-21\t-\tapplied\twave\tсоздана\n"
@@ -2023,7 +2025,7 @@ def t_reindex():
     db = d / "index.db"
 
     st = rx.rebuild(db, src)
-    assert st == {"jobs": 3, "jd_texts": 1, "events": 2, "reports": 1,
+    assert st == {"jobs": 4, "jd_texts": 1, "events": 2, "reports": 1,
                   "fts": st["fts"]} and isinstance(st["fts"], bool), st
     con = sqlite3.connect(str(db))
     try:
@@ -2057,7 +2059,7 @@ def t_reindex():
                        "001-alpha-2026-11-20.md"), rep
         meta = dict(con.execute("SELECT key,value FROM meta"))
         assert (meta["like_fallback"] == "0") == st["fts"] and \
-            meta["count:jobs"] == "3" and meta["build_stamp"], meta
+            meta["count:jobs"] == "4" and meta["build_stamp"], meta
         # поиск по JD: FTS5-зонд либо честный LIKE-fallback
         if st["fts"]:
             tables = {r[0] for r in con.execute(
@@ -2071,6 +2073,15 @@ def t_reindex():
             hit = con.execute("SELECT job_key FROM jd_texts WHERE raw LIKE "
                               "'%уникальныймаркер%'").fetchall()
         assert hit == [("hh:777777",)], hit
+
+        # карточка-сирота: заявка трекера без вакансии в пуле (hh:555555
+        # в fixture-скане нет) → синтетический trk:{num} (аудит 28.11:
+        # история обязана быть видна витрине)
+        orphan = con.execute(
+            "SELECT title, company, status, tracker_num FROM jobs "
+            "WHERE job_key = 'trk:9'").fetchone()
+        assert orphan == ("Историческая роль", "Омега", "applied", "9"), \
+            orphan
 
         def digest() -> str:
             lines = []

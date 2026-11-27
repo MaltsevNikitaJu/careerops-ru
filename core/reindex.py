@@ -247,7 +247,8 @@ def _apps_rows(path: Path) -> list[dict]:
         cells = [c.strip() for c in ln.strip("|").split("|")]
         cells = (cells + [""] * 9)[:9]
         out.append({"num": cells[0], "status": cells[5], "score": cells[4],
-                    "report": cells[7], "notes": cells[8]})
+                    "report": cells[7], "notes": cells[8],
+                    "company": cells[2], "role": cells[3], "date": cells[1]})
     return out
 
 
@@ -375,6 +376,19 @@ def _collect(sources: dict[str, Path]):
             if rm:
                 key = rep_index.get(rm.group(1), "")
         if not key or key not in jobs:
+            # Карточка-сирота: заявка трекера без вакансии в текущем пуле
+            # (исторические отклики до развёртывания индекса). Синтезируем
+            # job из данных заявки — иначе история невидима витрине
+            # (находка личного аудита Никиты 28.11). Ключ trk:{num} не
+            # коллидирует с hh:/sha1-пространствами.
+            jobs[f"trk:{a['num']}"] = {
+                "job_key": f"trk:{a['num']}", "url": "", "title": a["role"],
+                "company": a["company"], "portal": "tracker",
+                "posted": a["date"], "first_seen": a["date"],
+                "salary": "", "status": a["status"] or "applied",
+                "score": None, "decision": "",
+                "tracker_num": a["num"], "hh_id": "",
+            }
             continue
         j = jobs[key]
         fill(j, tracker_num=a["num"])
