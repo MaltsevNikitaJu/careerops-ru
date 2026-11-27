@@ -108,8 +108,10 @@ export default function JobDetail({ jobKey }) {
                 {j.tracker_num && (
                   <span className="jb-tag">заявка #{j.tracker_num}</span>
                 )}
-                <a className="jb-d-link" href={j.url} target="_blank"
-                  rel="noopener noreferrer">Открыть на борде</a>
+                {j.url && (
+                  <a className="jb-d-link" href={j.url} target="_blank"
+                    rel="noopener noreferrer">Открыть на борде</a>
+                )}
               </div>
               <div className="jb-d-meta">
                 {j.posted && <span>опубликована {j.posted}</span>}
@@ -155,12 +157,16 @@ export default function JobDetail({ jobKey }) {
               ) : (
                 <div className="jb-jd-miss">
                   <p className="jb-d-note">
-                    В архиве описания нет — карточка пришла из скана.
+                    {j.url
+                      ? 'В архиве описания нет — карточка пришла из скана.'
+                      : 'Историческая заявка из трекера — ссылки на борде нет.'}
                   </p>
-                  <button className="jp-btn jb-fetch" onClick={fetchJd}
-                    disabled={jdBusy}>
-                    {jdBusy ? 'Тяну с борда…' : 'Подтянуть описание'}
-                  </button>
+                  {j.url && (
+                    <button className="jp-btn jb-fetch" onClick={fetchJd}
+                      disabled={jdBusy}>
+                      {jdBusy ? 'Тяну с борда…' : 'Подтянуть описание'}
+                    </button>
+                  )}
                   {jdErr && (
                     <p className="jb-err-text">
                       Не вышло: {jdErr}. Борд мог не отдать страницу —
