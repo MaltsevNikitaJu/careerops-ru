@@ -1351,6 +1351,35 @@ def t_engine_hirehi():
 check("импорт из пути/--help=0/письмо из конфига/личных литералов нет",
       t_engine_hirehi)
 
+print("=== 34. Локальные пути: гейт-раннер на engine/ + profiles/ ===")
+
+
+def t_paths_local():
+    from core import browser as brw
+    from core import gate_runner as gr
+    # движок гейт-раннера — путь ВНУТРИ репо и файл существует
+    rb = Path(gr.REBUILD)
+    eng = BASE / "engine" / "hh_worker.py"
+    assert rb.resolve() == eng.resolve(), f"REBUILD не engine/hh_worker.py: {rb}"
+    assert rb.is_file(), f"файл движка не существует: {rb}"
+    # профиль сканера из core/browser.py — под profiles/
+    prof = Path(brw.PROFILE)
+    profdir = BASE / "profiles"
+    assert prof.parent.resolve() == profdir.resolve(), \
+        f"профиль сканера не под profiles/: {prof}"
+    if not profdir.is_dir():
+        # чистый клон: profiles/ разворачивается из архива копированием
+        # (вне git — ТЗ волны 4); код при этом корректен, данных просто нет
+        print("  · SKIP профиль: profiles/ не развёрнут (чистый клон — "
+              "копия из старой папки, в git не попадает)")
+        return True
+    assert prof.is_dir(), f"профиль сканера не развёрнут: {prof}"
+    return True
+
+
+check("REBUILD=engine/hh_worker.py в репо + профиль под profiles/ "
+      "(чистый клон — SKIP)", t_paths_local)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")

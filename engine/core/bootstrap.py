@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE_HH = ROOT / "profiles" / "browser-profile-hh"
 PROFILE_RABOTA = ROOT / "profiles" / "browser-profile-rabota"
 PROFILE_HIREHI = ROOT / "profiles" / "browser-profile-hirehi"
-PROFILE_SCAN = ROOT / "profiles" / "browser-profile-scan"
+PROFILE_SCAN = ROOT / "profiles" / "scan"  # чистый скан-профиль (vakradar)
 
 # Журнал движка и скрины-доказательства (data/ и output/ — вне git)
 EVENTS_PATH = ROOT / "data" / "events.jsonl"

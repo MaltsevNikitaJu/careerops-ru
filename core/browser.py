@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
 """browser.py — общий Playwright-хелпер для браузерных провайдеров.
 
-Отдельный ЧИСТЫЙ профиль careerops-ru/browser-profile (не пересекается
-с боевыми профилями job-hunt). Сканирование — только чтение.
+Профиль сканирования — ROOT/profiles/scan: копия scan-профиля из старой
+папки job-hunt (развёрнута вручную, profiles/ вне git; на чистом клоне
+Playwright создаст свежий). Сканирование — только чтение.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 BASE = Path(__file__).parent.parent
-PROFILE = BASE / "browser-profile"
+PROFILE = BASE / "profiles" / "scan"
 
 
 def render(url: str, wait_ms: int = 4000, timeout: int = 40000) -> str:

@@ -9,7 +9,7 @@
   4. скор-банд из отчёта (Machine Summary) или триаж-лога
   5. факт-гвард письма (если письмо есть)
 
-Движок: rebuild/hh_worker.py --dry (проверка сессии/кнопки без сабмита).
+Движок: engine/hh_worker.py --dry (проверка сессии/кнопки без сабмита).
 Бой: --live флаг. Результат → tracker.add_row + set_status(applied).
 
 Запуск: python core/gate_runner.py <vid> [--letter файл] [--live]
@@ -27,7 +27,9 @@ sys.stdout.reconfigure(encoding="utf-8")
 BASE = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE))
 
-REBUILD = Path("F:/pythonTrain/job-hunt/assistant/rebuild/hh_worker.py")
+# Локальный движок (волна 4): hh_worker перенесён в engine/, внешний архив
+# job-hunt для откликов больше не нужен. Имя REBUILD — историческое.
+REBUILD = BASE / "engine" / "hh_worker.py"
 
 from lib.score_action import recommendation_for
 
