@@ -19,10 +19,10 @@ function useHashRoute() {
 }
 
 const STAGES = [
-  ['evaluated', 'оценено'],
+  ['evaluated', 'оценены'],
   ['applied', 'отклики'],
   ['responded', 'ответы'],
-  ['interview', 'интервью'],
+  ['interview', 'собеседования'],
   ['offer', 'офферы'],
 ]
 const PORTAL_NAMES = {
@@ -61,7 +61,7 @@ function FunnelCard({ f }) {
     'var(--ordinal-4)', 'var(--ordinal-5)']
   return (
     <div className="card">
-      <h2>Воронка (ever)</h2>
+      <h2>Воронка (за всё время)</h2>
       <p className="sub">максимальная стадия по заявке; конвейер
         выключен на время стройки — нули честные</p>
       <ResponsiveContainer width="100%" height={190}>
@@ -262,20 +262,20 @@ function Monitor() {
             и трекер честно пустые. Ингест и оценка работают.
           </div>
           <div className="kpi-row">
-            <Tile label="Пул скана" value={ov.scan.total}
+            <Tile label="База скана" value={ov.scan.total}
               note="всего записей" />
-            <Tile label="Pending" value={ov.pipeline.pending}
-              note="ждут триажа" />
-            <Tile label="Processed" value={ov.pipeline.processed}
-              note="отработано" />
+            <Tile label="Ждут оценки" value={ov.pipeline.pending}
+              note="строк в пайплайне" />
+            <Tile label="Отработаны" value={ov.pipeline.processed}
+              note="прошли конвейер" />
             <Tile label="Триаж" value={ov.triage.total ?? 0}
               note="вердиктов" />
             <Tile label="Отчёты" value={ov.reports}
               note="полная оценка" />
-            <Tile label="Ghost-кластеры" value={ov.ghost_clusters}
+            <Tile label="Повторы вакансий" value={ov.ghost_clusters}
               note="репосты ≤90 дней" />
-            <Tile label="Follow-up due" value={ov.followups_due}
-              note="пины к отправке" />
+            <Tile label="Напоминания" value={ov.followups_due}
+              note="пора отправить" />
           </div>
           <div className="grid-2">
             <FunnelCard f={ov.funnel} />
@@ -283,7 +283,7 @@ function Monitor() {
             <ScoresCard s={data['/api/scores']} />
             <TimelineCard s={data['/api/scans']} />
           </div>
-          <TableCard title="Ghost-репосты" sub="кластеры одинаковых
+          <TableCard title="Повторы вакансий" sub="кластеры одинаковых
             вакансий одного работодателя" head={['Комп', 'Появлений',
             'Хостов', 'Спан']}
             rows={(data['/api/ghosts']?.clusters ?? []).map((c, i) => (
@@ -295,14 +295,14 @@ function Monitor() {
                 }))].join(', ')}</td>
                 <td>{c.span_days} дн</td></tr>
             ))}
-            empty="кластеров нет — repost-детектор чист" />
-          <TableCard title="Follow-up" sub="пины, которым пора"
-            head={['#', 'Due', 'Строка']}
+            empty="повторов нет — детектор чист" />
+          <TableCard title="Напоминания" sub="за кем пора закрепиться"
+            head={['#', 'Срок', 'Строка']}
             rows={(data['/api/followups']?.due ?? []).map((f) => (
               <tr key={f.num}><td>{f.num}</td><td>{f.due}</td>
                 <td>{f.raw}</td></tr>
             ))}
-            empty="просроченных пинов нет" />
+            empty="просроченных напоминаний нет" />
           <TableCard title="События трекера" sub="ledger (последние)"
             head={['#', 'Дата', 'Из', 'В']}
             rows={(data['/api/events']?.events ?? []).map((e, i) => (

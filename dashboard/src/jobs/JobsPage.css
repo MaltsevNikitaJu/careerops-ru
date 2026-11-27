@@ -57,6 +57,12 @@
   color: var(--text-primary); font-size: 12.5px; font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+/* длинная зарплата не рвёт сетку карточек: эллипсис, полный текст —
+   в title-тултипе */
+.jb-card-mid .jb-sal {
+  min-width: 0; max-width: 100%; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
 .jb-card-meta {
   display: flex; align-items: center; gap: 6px; margin-top: 2px;
   padding-top: 7px; border-top: 1px solid var(--grid);
@@ -106,10 +112,25 @@
 .jb-date { font-size: 11px; color: var(--text-muted); white-space: nowrap;
   flex: none; }
 
+/* ── свои кнопки/нав-ссылки (гигиена: .theme-btn — только темам) ────────── */
+.jp-nav-link, .jp-page-btn, .jp-btn {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 8px; padding: 5px 12px;
+  font: inherit; cursor: pointer;
+}
+.jp-nav-link:hover, .jp-page-btn:hover, .jp-btn:hover {
+  color: var(--text-primary);
+}
+.jp-nav-link:focus-visible, .jp-page-btn:focus-visible,
+.jp-btn:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 1px;
+}
+.jp-nav-link { text-decoration: none; display: inline-block; }
+
 /* ── пагинация ───────────────────────────────────────────────────────────── */
 .jb-pager { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; }
-.jb-pager .theme-btn:disabled { opacity: 0.45; cursor: default; }
-.jb-pager .theme-btn:disabled:hover { color: var(--text-secondary); }
+.jp-page-btn:disabled { opacity: 0.45; cursor: default; }
+.jp-page-btn:disabled:hover { color: var(--text-secondary); }
 .jb-pager-label {
   font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: var(--text-secondary); font-variant-numeric: tabular-nums;
@@ -221,12 +242,15 @@
   color: var(--text-muted); white-space: nowrap;
 }
 
-/* JD */
+/* JD — абзацы после normalizeJd (без pre-wrap: сырой слепок
+   с пустыми прогонами строк не должен рисоваться как есть) */
 .jb-jd {
-  white-space: pre-wrap; overflow-wrap: break-word; max-width: 76ch;
+  max-width: 76ch; overflow-wrap: break-word;
   font-size: 14px; line-height: 1.65; color: var(--text-primary);
   margin: 0;
 }
+.jb-jd p { margin: 0 0 12px; }
+.jb-jd p:last-child { margin-bottom: 0; }
 .jb-jd-miss {
   display: flex; flex-direction: column; gap: 10px; align-items: flex-start;
 }
@@ -237,7 +261,7 @@
   line-height: 1.55;
 }
 
-/* Machine Summary */
+/* Итог оценки (Machine Summary отчёта) */
 .jb-report {
   display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
 }
@@ -245,6 +269,13 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 24px; font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* hex-ключ — мелкий моно-подвал детали */
+.jb-d-key {
+  margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--grid);
+  font: 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-muted); word-break: break-all;
 }
 
 /* ── узкие экраны ────────────────────────────────────────────────────────── */

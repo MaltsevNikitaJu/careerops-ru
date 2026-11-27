@@ -4,6 +4,9 @@
 // о состоянии заявки; monospace — для дат/бордов/скоров/ключей.
 import React from 'react'
 import { get } from '../api.js'
+import {
+  STATUS_TONE, STATUS_GROUPS, APPLY_STATUS, statusRu, jobsRu, formatSalary,
+} from './lang.js'
 import './JobsPage.css'
 
 export const PAGE_SIZE = 24
@@ -13,32 +16,11 @@ export const PORTAL_RU = {
   vakradar: 'vakradar', dreamjob: 'dreamjob',
 }
 
-// Канон статусов: states.yml + статусы скана (pending/processed).
-export const STATUS_RU = {
-  pending: 'ждёт', processed: 'обработана', evaluated: 'оценена',
-  speculative: 'присматриваюсь', applied: 'отклик', responded: 'есть ответ',
-  assessment: 'тестовое', interview: 'интервью', offer: 'оффер',
-  hired: 'найм', rejected: 'отказ', discarded: 'слил', skip: 'скип',
-}
-
-// Цвет = состояние: зелёный — заявка в движении, синий — оценена,
-// приглушённый — терминальные; pending и неизвестные — нейтральные.
-export const STATUS_TONE = {
-  applied: 'good', responded: 'good', assessment: 'good',
-  interview: 'good', offer: 'good', hired: 'good',
-  evaluated: 'info', speculative: 'info', processed: 'info',
-  rejected: 'muted', discarded: 'muted', skip: 'muted',
-}
-
-export const DECISION_TONE = {
-  strong_apply: 'good', apply: 'good', maybe: 'warn', skip: 'muted',
-}
-
 export function StatusChip({ status }) {
   if (!status) return null
   return (
     <span className={`jb-chip tone-${STATUS_TONE[status] ?? 'neutral'}`}>
-      {STATUS_RU[status] ?? status}
+      {statusRu(status)}
     </span>
   )
 }
@@ -51,6 +33,7 @@ export function ScoreChip({ score }) {
 }
 
 function JobCard({ j }) {
+  const sal = formatSalary(j.salary)
   return (
     <a className="jb-card" href={`#/job/${j.job_key}`}
       onClick={() => sessionStorage.setItem('jobs-nav', '1')}>
@@ -60,7 +43,7 @@ function JobCard({ j }) {
       </div>
       <div className="jb-card-mid">
         <span className="jb-co">{j.company || 'компания не указана'}</span>
-        {j.salary && <span className="jb-sal">{j.salary}</span>}
+        {sal && <span className="jb-sal" title={sal}>{sal}</span>}
       </div>
       <div className="jb-card-meta">
         <span className="jb-portal">{PORTAL_RU[j.portal] ?? j.portal ?? '?'}</span>
@@ -80,6 +63,22 @@ function Skeleton() {
       {Array.from({ length: 12 }, (_, i) => (
         <div key={i} className="jb-skel"><i /><i /><i /></div>
       ))}
+    </div>
+  )
+}
+
+// Пейджер живёт и во время загрузки (layout не прыгает), ‹ ›
+// блокируются по флагу fetch — спам-клик не теряет страницы.
+function Pager({ page, pages, total, loading, setPage }) {
+  return (
+    <div className="jb-pager">
+      <button className="jp-page-btn" disabled={loading || page <= 1}
+        onClick={() => setPage(page - 1)} aria-label="Предыдущая страница">‹</button>
+      <span className="jb-pager-label">
+        стр {page} / {pages} · всего {total} {jobsRu(total)}
+      </span>
+      <button className="jp-page-btn" disabled={loading || page >= pages}
+        onClick={() => setPage(page + 1)} aria-label="Следующая страница">›</button>
     </div>
   )
 }
@@ -142,14 +141,10 @@ export default function JobsPage() {
     <div className="app">
       <div className="topbar">
         <h1>careerops-ru · вакансии</h1>
-        <span className="sub">витрина индекса · read-only</span>
+        <span className="sub">все вакансии конвейера</span>
         <span className="spacer" />
-        <a className="theme-btn" href="#/"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Монитор</a>
-        <a className="theme-btn" href="#/arch"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Карта архитектуры</a>
+        <a className="jp-nav-link" href="#/">Монитор</a>
+        <a className="jp-nav-link" href="#/arch">Карта архитектуры</a>
         <button className="theme-btn" onClick={() =>
           setTheme(theme === 'dark' ? 'light' : 'dark')}>
           {theme === 'dark' ? 'Светлая' : 'Тёмная'}
@@ -166,8 +161,8 @@ export default function JobsPage() {
         <select value={status} onChange={(e) => setStatus(e.target.value)}
           aria-label="Статус">
           <option value="">все статусы</option>
-          {Object.entries(STATUS_RU).map(([k, ru]) =>
-            <option key={k} value={k}>{ru}</option>)}
+          {STATUS_GROUPS.map((g) =>
+            <option key={g.code} value={g.code}>{g.label}</option>)}
         </select>
         <select value={scoreMin} onChange={(e) => setScoreMin(e.target.value)}
           aria-label="Минимальный скор">
@@ -192,27 +187,33 @@ export default function JobsPage() {
           Запусти <b>python core/dashboard_api.py</b></div>
       )}
 
-      {loading ? <Skeleton /> : !err && total === 0 ? (
+      {!err && (loading ? (
+        <>
+          <Skeleton />
+          {total > 0 && (
+            <Pager page={page} pages={pages} total={total}
+              loading={loading} setPage={setPage} />
+          )}
+        </>
+      ) : total === 0 ? (
         <div className="jb-empty">
           <b>По этим фильтрам пусто.</b><br />
           Ослабь условия: сними скор-порог, расширь борд или очисти поиск.
+          {APPLY_STATUS.includes(status) && (
+            <>
+              <br />Конвейер откликов сейчас выключен — откликов ещё не было.
+            </>
+          )}
         </div>
-      ) : !err && (
+      ) : (
         <>
           <div className="jb-grid">
             {items.map((j) => <JobCard key={j.job_key} j={j} />)}
           </div>
-          <div className="jb-pager">
-            <button className="theme-btn" disabled={page <= 1}
-              onClick={() => setPage(page - 1)} aria-label="Предыдущая страница">‹</button>
-            <span className="jb-pager-label">
-              стр {page} / {pages} · всего {total}
-            </span>
-            <button className="theme-btn" disabled={page >= pages}
-              onClick={() => setPage(page + 1)} aria-label="Следующая страница">›</button>
-          </div>
+          <Pager page={page} pages={pages} total={total}
+            loading={loading} setPage={setPage} />
         </>
-      )}
+      ))}
 
       <footer className="f">
         данные: data/index.db — через core/dashboard_api.py ·

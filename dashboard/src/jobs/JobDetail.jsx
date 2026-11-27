@@ -4,9 +4,8 @@
 // открыли ссылку напрямую — на #/jobs.
 import React from 'react'
 import { get } from '../api.js'
-import {
-  PORTAL_RU, StatusChip, ScoreChip, DECISION_TONE,
-} from './JobsPage.jsx'
+import { PORTAL_RU, StatusChip, ScoreChip } from './JobsPage.jsx'
+import { DECISION_TONE, normalizeJd, formatSalary } from './lang.js'
 import './JobsPage.css'
 
 function TlStatus({ s }) {
@@ -89,7 +88,11 @@ export default function JobDetail({ jobKey }) {
               <h2 className="jb-d-title">{j.title || 'без названия'}</h2>
               <div className="jb-d-sub">
                 <span className="jb-co">{j.company || 'компания не указана'}</span>
-                {j.salary && <span className="jb-sal">{j.salary}</span>}
+                {formatSalary(j.salary) && (
+                  <span className="jb-sal" title={formatSalary(j.salary)}>
+                    {formatSalary(j.salary)}
+                  </span>
+                )}
               </div>
               <div className="jb-d-chips">
                 <span className="jb-portal">
@@ -109,9 +112,8 @@ export default function JobDetail({ jobKey }) {
                   rel="noopener noreferrer">Открыть на борде</a>
               </div>
               <div className="jb-d-meta">
-                {j.posted && <span>posted {j.posted}</span>}
-                {j.first_seen && <span>first seen {j.first_seen}</span>}
-                <span title={j.job_key}>{j.job_key}</span>
+                {j.posted && <span>опубликована {j.posted}</span>}
+                {j.first_seen && <span>в индексе с {j.first_seen}</span>}
               </div>
             </header>
 
@@ -147,13 +149,15 @@ export default function JobDetail({ jobKey }) {
                 )}
               </h3>
               {j.jd_text ? (
-                <div className="jb-jd">{j.jd_text}</div>
+                <div className="jb-jd">
+                  {normalizeJd(j.jd_text).map((p, i) => <p key={i}>{p}</p>)}
+                </div>
               ) : (
                 <div className="jb-jd-miss">
                   <p className="jb-d-note">
                     В архиве описания нет — карточка пришла из скана.
                   </p>
-                  <button className="theme-btn jb-fetch" onClick={fetchJd}
+                  <button className="jp-btn jb-fetch" onClick={fetchJd}
                     disabled={jdBusy}>
                     {jdBusy ? 'Тяну с борда…' : 'Подтянуть описание'}
                   </button>
@@ -169,7 +173,7 @@ export default function JobDetail({ jobKey }) {
 
             {j.report && (
               <section className="jb-d-sec">
-                <h3>Machine Summary</h3>
+                <h3>Итог оценки</h3>
                 <div className="jb-report">
                   <span className="jb-report-score">{j.report.score}</span>
                   <span className={`jb-chip jb-decision tone-${DECISION_TONE[j.report.decision] ?? 'neutral'}`}>
@@ -179,6 +183,10 @@ export default function JobDetail({ jobKey }) {
                 </div>
               </section>
             )}
+
+            {/* hex-ключ — только мелким моно-подвалом детали (на
+                карточках его нет) */}
+            <footer className="jb-d-key">{j.job_key}</footer>
           </>
         )}
       </div>
