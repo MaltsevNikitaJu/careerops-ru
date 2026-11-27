@@ -1380,6 +1380,299 @@ def t_paths_local():
 check("REBUILD=engine/hh_worker.py в репо + профиль под profiles/ "
       "(чистый клон — SKIP)", t_paths_local)
 
+# Секция Task 10: живой прогон воркеров НЕ тестируется (браузер/профиль) —
+# семантика волны покрыта фейковым _spawn/_sleep.
+print("=== 35. Волна hh: wave.py — parse_pending/exclude_done/next_pause/стопы ===")
+
+
+def t_wave():
+    import os
+    import subprocess as sp
+    import tempfile
+    from engine.core.events import Events
+    from core import wave
+
+    d = Path(tempfile.mkdtemp())
+    (d / "data").mkdir()
+    pipe = d / "data" / "pipeline.md"
+    pipe.write_text(
+        "# Инбокс вакансий\n\n## Pending\n\n"
+        "- [ ] https://hh.ru/vacancy/111111 | - | Frontend-разработчик | - | - | posted: 2026-11-27\n"
+        "- [ ] https://hh.ru/vacancy/222222 | - | Senior Fullstack (Python) | - | - | posted: 2026-11-26\n"
+        "- [ ] https://www.rabota.ru/vacancy/5447609 | ООО Ромашка | PHP-разработчик | - | - | posted: 2026-11-27\n"
+        "- [ ] https://hh.ru/vacancy/333333\n"
+        "- [ ] https://hh.ru/vacancy/333333 | - | Дубль | - | - | posted: 2026-11-25\n"
+        "- [ ] https://hh.ru/vacancy/XYZ | - | Без цифр в vid | - | -\n"
+        "\n## Processed\n\n"
+        "- [x] https://hh.ru/vacancy/999999 | - | Старая | - | - | posted: 2026-11-01\n",
+        encoding="utf-8")
+    rows = wave.parse_pending(d, "hh.ru")
+    assert [r.get("vid") for r in rows] == ["111111", "222222", "333333", None], \
+        f"parse_pending: {rows}"
+    assert rows[0]["title"] == "Frontend-разработчик", rows[0]
+    assert rows[0]["url"] == "https://hh.ru/vacancy/111111"
+    assert rows[2]["title"] == "", f"строка без title: {rows[2]}"
+    assert "vid" not in rows[3], f"нечисловой vid пробрался: {rows[3]}"
+    assert wave.parse_pending(pipe, "hh.ru") == rows, "форма root=файл расходит"
+    assert wave.parse_pending(d, "rabota.ru")[0]["vid"] == "5447609"
+
+    ev = Events(d / "events.jsonl")
+    ev.append("hh", "111111", "applied", status="applied", evidence="t")
+    ev.append("hh", "333333", "skipped", status="skipped", reason="t")
+    left = wave.exclude_done(rows, ev)
+    assert [c.get("vid") for c in left] == ["222222", None], \
+        f"exclude_done: {left}"
+
+    pacing = {"hh_pause_min": 480, "hh_pause_max": 720,
+              "hh_long_after": 4, "hh_long_min": 1500, "hh_long_max": 2100}
+    for c in (1, 2, 3, 5, 7):
+        p = wave.next_pause(c, pacing)
+        assert 480 <= p <= 720, f"обычная пауза {c}-го: {p}"
+    for c in (4, 8, 12):
+        p = wave.next_pause(c, pacing)
+        assert 1500 <= p <= 2100, f"длинная пауза {c}-го: {p}"
+
+    cfg = {"pacing": pacing}
+    todo4 = [{"vid": str(600 + i), "title": f"V{i}"} for i in range(4)]
+    calls = []
+
+    def spawn8(vid, dry):
+        calls.append(vid)
+        return 8, False
+
+    code, st = wave.run_wave(todo4, False, cfg, _spawn=spawn8,
+                             _sleep=lambda s: None)
+    assert code == 8 and calls == ["600"], f"exit 8: {code} {calls}"
+    calls = []
+
+    def spawn_login(vid, dry):
+        calls.append(vid)
+        return (3, True) if vid == "601" else (3, False)
+
+    code, st = wave.run_wave(todo4, False, cfg, _spawn=spawn_login,
+                             _sleep=lambda s: None)
+    assert code == 3 and calls == ["600", "601"], f"login_dead: {code} {calls}"
+    assert st["gates"] == 1, st
+    code, st = wave.run_wave(todo4, False, cfg,
+                             _spawn=lambda v, dr: (2, True),
+                             _sleep=lambda s: None)
+    assert code == 2, f"captcha: {code}"
+    code, st = wave.run_wave(todo4, False, cfg,
+                             _spawn=lambda v, dr: (2, False),
+                             _sleep=lambda s: None)
+    assert code == 0 and st["gates"] == 4, (code, st)
+    sleeps = []
+    todo5 = [{"vid": str(700 + i), "title": ""} for i in range(5)]
+
+    def spawn_ok(vid, dry):
+        return 0, True
+
+    code, st = wave.run_wave(todo5, False, cfg, _spawn=spawn_ok,
+                             _sleep=sleeps.append)
+    assert code == 0 and st["applied"] == 5, (code, st)
+    assert len(sleeps) == 4, f"паузы: {sleeps}"
+    assert all(480 <= s <= 720 for s in sleeps[:3]), sleeps
+    assert 1500 <= sleeps[3] <= 2100, f"нет длинной после 4-го: {sleeps}"
+    sleeps = []
+    code, st = wave.run_wave(todo5, False, cfg, _spawn=lambda v, dr: (6, True),
+                             _sleep=sleeps.append)
+    assert code == 0 and st["already"] == 5 and st["applied"] == 0, (code, st)
+    assert sleeps == [], f"пауза после already: {sleeps}"
+    code, st = wave.run_wave(todo5, True, cfg, _spawn=spawn_ok,
+                             _sleep=sleeps.append)
+    assert code == 0 and st["dry_ok"] == 5 and st["applied"] == 0, (code, st)
+    assert sleeps == [], f"пауза в dry: {sleeps}"
+
+    src = (BASE / "core" / "wave.py").read_text(encoding="utf-8")
+    assert "ProfileLock" in src and '"wave"' in src, "нет лока PROFILE_HH"
+    assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src), "захардкожен путь с диском"
+
+    gr_src = (BASE / "core" / "gate_runner.py").read_text(encoding="utf-8")
+    assert wave.ENGINE_MARKER in gr_src, \
+        "ENGINE_MARKER не печатается gate_runner — стоп-правила волны слепнут"
+
+    # симметрия локов (находка Task 12): волна отказывает при живом .lock-chat
+    assert "chat_lock_alive" in src and "занят чат-адаптером" in src, \
+        "нет отказа волны при живом chat-локе (два chromium на профиле)"
+    lockchk = Path(tempfile.mkdtemp())
+    (lockchk / ".lock-chat").write_text(str(os.getpid()), encoding="utf-8")
+    saved_prof = wave.PROFILE_HH
+    wave.PROFILE_HH = lockchk
+    try:
+        assert wave._chat_lock_alive() is True, "живой chat-лок не замечен"
+        (lockchk / ".lock-chat").write_text("999999", encoding="utf-8")
+        assert wave._chat_lock_alive() is False, "мёртвый chat-лок мешает волне"
+    finally:
+        wave.PROFILE_HH = saved_prof
+
+    r = sp.run([sys.executable, str(BASE / "core" / "wave.py"), "--status"],
+               capture_output=True, text=True, cwd=BASE,
+               encoding="utf-8", errors="replace", timeout=120)
+    assert r.returncode == 0, f"--status упал: {r.stderr.strip()[:120]}"
+    assert "капча-очередь" in (r.stdout or ""), r.stdout[:120]
+    return True
+
+
+check("parse_pending/exclude_done/next_pause/стопы-волны/--status", t_wave)
+
+# Секция Task 12: браузерный флоу chat_adapter не гоняется (сеть/антибот) —
+# маппинг статусов, идемпотентность, events-режим, лок-дисциплина, CLI-смок.
+print("=== 36. import_history + chat_adapter: история и чаты ===")
+
+
+def t_import_history():
+    import json
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from core import import_history as ih
+    from core import tracker
+
+    row = {"vacancy_id": "111", "date": "04.11 15:25",
+           "company": "Синтетика ООО", "position": "Frontend-разработчик",
+           "salary": "", "score": "23",
+           "link": "https://hh.ru/vacancy/111", "status": "отклик",
+           "notes": "письмо приложено"}
+    m = ih.map_row(row)
+    assert m["company"] == "Синтетика ООО", "потеряна company"
+    assert m["role"] == "Frontend-разработчик", "потеряна position→role"
+    assert m["status"] == "applied", f"отклик → {m['status']}"
+    assert "import_status=отклик" in m["notes"], "нет import_status в notes"
+    assert "hh:111" in m["notes"], "нет маркера hh:vid в notes"
+    assert m["date"] == "2026-11-04", f"дата {m['date']!r} не ISO-2026"
+    for orig, want in [("скрининг_пройден", "assessment"),
+                       ("приглашение!", "interview"),
+                       ("no_answer", "applied"), ("просмотрен", "applied"),
+                       ("в работе", "applied"), ("закрыто", "rejected"),
+                       ("закрыта", "rejected"), ("отозван!", "discarded"),
+                       ("пуш", "applied"), ("живой!", "responded"),
+                       ("отклик?", "applied"), ("урок", "applied"),
+                       ("блокер", "applied"), ("инфра", "applied"),
+                       ("pending", "applied"), ("", "applied"),
+                       ("отказ", "rejected"), ("анкета", "assessment"),
+                       ("rejected", "rejected"), ("interview", "interview")]:
+        got = ih.map_row({**row, "status": orig})["status"]
+        assert got == want, f"{orig!r} → {got} ≠ {want}"
+    assert m["score"] == "N/A", f"score 23 → {m['score']}"
+    assert ih.map_row({**row, "score": "4/5"})["score"] == "4/5"
+    assert ih.map_row({**row, "score": "4.2/5"})["score"] == "4.2/5"
+    assert ih.IMPORT_STATUS_MAP.get("отказ") == "rejected"
+    assert ih.IMPORT_STATUS_MAP.get("скрининг_пройден") == "assessment"
+
+    d = Path(tempfile.mkdtemp())
+    csvf = d / "old.csv"
+    csvf.write_bytes(
+        "﻿vacancy_id,date,company,position,salary,score,link,status,"
+        "notes\r\n"
+        "111,04.11 15:25,Синтетика ООО,Frontend,,23,"
+        "https://hh.ru/vacancy/111,отклик,н1\r\n"
+        "222,05.11 10:00,Тест Компания,Bitrix,,17,,скрининг_пройден,\r\n"
+        "2026-11-16,444,hh,Контент-продюсер,отклик (анкета),,,,,\r\n"
+        "444,20.11 17:56,Тест Компания,Контент-продюсер,,,"
+        "https://hh.ru/vacancy/444,отклик,дубль волны\r\n"
+        .encode("utf-8"))
+    mapped = ih.load_csv(csvf)
+    assert len(mapped) == 4, f"load_csv {len(mapped)} ≠ 4"
+    assert mapped[0]["status"] == "applied", "BOM/колонки: статус не тот"
+    assert mapped[1]["status"] == "assessment"
+    assert mapped[2]["vid"] == "444" and mapped[2]["date"] == "2026-11-16", \
+        "формат «date,vid,...» не нормализован"
+    assert mapped[2]["status"] == "applied" and "hh:444" in mapped[2]["notes"]
+
+    saved = tracker.APPS, tracker.LEDGER, tracker.FOLLOWUPS
+    tracker.APPS = d / "a.md"
+    tracker.LEDGER = d / "l.tsv"
+    tracker.FOLLOWUPS = d / "f.md"
+    tracker.APPS.write_text("# t\n\n" + tracker.HEADER + "\n"
+                            "|---|---|---|---|---|---|---|---|---|\n",
+                            encoding="utf-8")
+    try:
+        rows2 = [ih.map_row({**row, "vacancy_id": v, "link": l})
+                 for v, l in (("111", "https://hh.ru/vacancy/111"),
+                              ("222", "https://hh.ru/vacancy/222"))]
+        assert ih.add_rows(rows2, source="import") == 2, "первый прогон ≠ 2"
+        assert ih.add_rows(rows2, source="import") == 0, \
+            "повторный прогон добавил строки (идемпотентность сломана)"
+        assert ih.add_rows(mapped, source="import") == 1, \
+            "дубль vid внутри CSV не отфильтрован"
+        trows = tracker._load_rows()
+        assert len(trows) == 3 and trows[0][5] == "applied", \
+            "статусы не записаны"
+        assert trows[0][6] == "import", "source не import"
+        assert "hh:111" in trows[0][8], "маркер vid не доехал в трекер"
+        dry_row = ih.map_row({**row, "vacancy_id": "oko-пуш", "link": ""})
+        assert ih.add_rows([dry_row], source="import", dry=True) == 1
+        assert len(tracker._load_rows()) == 3, "dry-run записал в трекер"
+        assert ih.add_rows([dry_row], source="import") == 1
+        assert ih.add_rows([dry_row], source="import") == 0, \
+            "слаг-vid не распознаётся в notes (идемпотентность сломана)"
+        assert not tracker.FOLLOWUPS.exists(), "импорт посеял follow-up-пины"
+
+        ev = d / "events.jsonl"
+        ev.write_text("\n".join([
+            json.dumps({"ts": "2026-11-23 16:19:48", "platform": "hh",
+                        "vid": "999001", "event": "applied",
+                        "status": "applied"}),
+            json.dumps({"ts": "2026-11-23 16:26:17", "platform": "rabota",
+                        "vid": "532709", "event": "applied",
+                        "status": "applied", "title": "DevSecOps"}),
+            json.dumps({"ts": "2026-11-23 16:30:11", "platform": "rabota",
+                        "vid": "548692", "event": "applied",
+                        "status": "applied", "title": "Карточки"}),
+            json.dumps({"ts": "2026-11-23 16:25:15", "platform": "rabota",
+                        "vid": "532701", "event": "captcha",
+                        "status": "captcha"}),
+        ]), encoding="utf-8")
+        assert ih.import_events(ev) == 2, "events ≠ 2 строк"
+        trows = tracker._load_rows()
+        assert len(trows) == 6, f"строк {len(trows)} ≠ 6 (3+1 csv, 2 events)"
+        assert trows[4][6] == "import-events", "source событий не import-events"
+        assert trows[5][6] == "import-events", "source событий не import-events"
+        assert trows[4][4] == "N/A", "score событий не N/A"
+        assert "rabota:532709" in trows[4][8], "нет маркера rabota:vid"
+        assert ih.import_events(ev) == 0, "events-повтор не идемпотентен"
+        led = tracker.LEDGER.read_text(encoding="utf-8").splitlines()
+        assert len(led) == 6 and all(x.split("\t")[4] == "import"
+                                     for x in led), "ledger: источник не import"
+    finally:
+        tracker.APPS, tracker.LEDGER, tracker.FOLLOWUPS = saved
+
+    from core import chat_adapter as ca
+    assert callable(ca.run), "нет функции run()"
+    r = subprocess.run([sys.executable, str(BASE / "core" / "chat_adapter.py"),
+                        "--help"], capture_output=True, text=True, cwd=BASE,
+                       encoding="utf-8", errors="replace")
+    assert r.returncode == 0, f"--help не 0: {r.stderr.strip()[:120]}"
+    src = (BASE / "core" / "chat_adapter.py").read_text(encoding="utf-8")
+    assert re.search(r"^\s+from playwright", src, re.M), \
+        "playwright импортируется не лениво (чистый клон не напечатает --help)"
+    with tempfile.TemporaryDirectory() as td:
+        prof = Path(td)
+        (prof / ".lock-wave").write_text(str(os.getpid()), encoding="utf-8")
+        saved_p = ca.PROFILE_HH
+        ca.PROFILE_HH = prof
+        try:
+            code = None
+            try:
+                ca.run(headless=True)
+            except SystemExit as e:
+                code = e.code
+            assert code == 9, f"exit {code} ≠ 9 при живом локе волны"
+            assert not (prof / ".lock-chat").exists(), \
+                "chat-лок взят несмотря на занятый волной профиль"
+        finally:
+            ca.PROFILE_HH = saved_p
+    for rel in ("core/import_history.py", "core/chat_adapter.py"):
+        src = (BASE / rel).read_text(encoding="utf-8")
+        assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src), \
+            f"захардкожен путь с диском в {rel}"
+    return True
+
+
+check("map_row/статусы/score N/A/идемпотентность/events=import-events/"
+      "chat: --help=0 + лок волны → exit 9", t_import_history)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")

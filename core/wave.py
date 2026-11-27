@@ -191,6 +191,25 @@ def run_wave(todo: list[dict], dry: bool, cfg: dict,
     return 0, st
 
 
+def _chat_lock_alive() -> bool:
+    """Жив ли .lock-chat на hh-профиле (чат-адаптер читает). Семантика как
+    в locks.py: PermissionError = жив-но-недоступен, OSError = протух."""
+    import os
+    f = PROFILE_HH / ".lock-chat"
+    if not f.exists():
+        return False
+    try:
+        pid = int(f.read_text(encoding="utf-8").strip())
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, ValueError):
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="волна откликов hh: Pending → гейты → движок")
@@ -237,6 +256,12 @@ def main(argv: list[str] | None = None) -> int:
 
     lock = ProfileLock(PROFILE_HH, "wave")  # на ВСЮ волну, снятие — finally
     if not lock.acquire():
+        return 9
+    # симметрия локов (находка Task 12): чат-адаптер держит профиль своим
+    # локом — второй chromium на профиле убивает сессию; отказ, не гонка
+    if _chat_lock_alive():
+        lock.release()
+        print("профиль hh занят чат-адаптером — попробуй через минуту")
         return 9
     try:
         code, st = run_wave(todo, a.dry, cfg)
