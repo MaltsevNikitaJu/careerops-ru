@@ -5,10 +5,19 @@ rem UTF-8 (even with chcp 65001), so Russian lives in README.md instead.
 setlocal
 cd /d "%~dp0"
 
-rem 1) Is Python installed?
+rem 1) Is Python installed and new enough?
+rem    3.14+ REQUIRED: os.kill(pid, 0) is a liveness probe only from 3.14;
+rem    on 3.13- it sends CTRL_C_EVENT -> lock fail-open (see README).
 python --version >nul 2>&1
 if errorlevel 1 (
-    echo [ERROR] python not found. Install Python 3.11+ and add it to PATH.
+    echo [ERROR] python not found. Install Python 3.14+ and add it to PATH.
+    exit /b 1
+)
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Python 3.14+ required, found:
+    python --version
+    echo Lock liveness probing is fail-open on older Windows Pythons.
     exit /b 1
 )
 

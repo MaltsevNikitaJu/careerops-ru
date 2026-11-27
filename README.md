@@ -40,7 +40,9 @@ L0 источники → L1 ингест+дедуп → L2 оценка (LLM-р
 
 ## Установка
 
-Зависимости: Python 3.11+, `requests`, `pyyaml`, `playwright`
+Зависимости: Python **3.14+** (семантика `os.kill(pid, 0)` на Windows —
+от неё зависит fail-closed проба локов движка; на ≤3.13 она молча
+ломается), `requests`, `pyyaml`, `playwright`
 (для vakradar и PDF); Node 20+ — только для дашборда.
 
 ```bash

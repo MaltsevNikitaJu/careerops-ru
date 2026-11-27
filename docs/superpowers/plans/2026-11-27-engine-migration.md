@@ -6,13 +6,13 @@
 
 **Architecture:** Слои сохранены: `engine/` — «тупые исполнители» (JSON на stdout + exit-код, 1 вакансия = 1 процесс), `core/` — решения, волны и трекер. Конфиг движка разрезан: политика коммитится (`config/engine.yml`), личное и секреты — вне git с шаблонами в `examples/`.
 
-**Tech Stack:** Python 3.11+ (stdlib + pyyaml + requests; playwright — опционально для живых сессий). Тестовый раннер — `validate.py` (паттерн проекта, без pytest).
+**Tech Stack:** Python 3.14+ (финальное ревью: `os.kill(pid, 0)` — проба живости только с 3.14; на ≤3.13 Windows fail-open; stdlib + pyyaml + requests; playwright — опционально для живых сессий). Тестовый раннер — `validate.py` (паттерн проекта, без pytest).
 
 **Spec:** `docs/superpowers/specs/2026-11-27-engine-migration-design.md`
 
 ## Global Constraints
 
-- Репо **публичный**: телефон, tg-ник, имя, ID резюме (40+ hex), x-token, cookie — только в gitignored-файлах. Каждый коммит проходит греп-аудит (Task 1 определяет паттерны, Task 13 — финальный гейт).
+- Репо **публичный**: телефон, tg-ник, имя, ID резюме (8+ hex), x-token, cookie — только в gitignored-файлах. Каждый коммит проходит греп-аудит (Task 1 определяет паттерны, Task 13 — финальный гейт).
 - Старая папка `F:/pythonTrain/job-hunt/` — **read-only**: копируем, не правим, не удаляем. После миграции сверить mtimes.
 - Exit-коды воркеров hh (не менять): `0 applied | 1 not_applied | 2 captcha | 3 login_dead | 4 anti_ai | 5 blocked | 6 already | 7 invalid`.
 - 1 вакансия = 1 subprocess-воркер (правило №7 спеки движка).

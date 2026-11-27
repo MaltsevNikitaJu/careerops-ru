@@ -239,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
         print("✗ N должен быть ≥ 1")
         return 1
 
+    pipe = BASE / "data" / "pipeline.md"
+    if not pipe.exists():  # чистый клон: подсказка, не traceback
+        print("нет data/pipeline.md — конвейер ещё не наполнялся "
+              "(python core/scan.py) или чистый клон")
+        return 2
     cands = parse_pending(BASE, "hh.ru")
     num = []
     for c in cands:
@@ -254,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     if not todo:
         return 0
 
+    PROFILE_HH.mkdir(parents=True, exist_ok=True)  # симметрия с wave_rabota
     lock = ProfileLock(PROFILE_HH, "wave")  # на ВСЮ волну, снятие — finally
     if not lock.acquire():
         return 9
