@@ -3088,6 +3088,18 @@ def t_profile_admin():
     finally:
         bs.ROOT = saved_root
         shutil.rmtree(d, ignore_errors=True)
+    # гейт бордов в волнах (Important-фикс ревью): выключенный борд —
+    # волна не стартует; каноническая board_enabled(pid, engine)
+    from core.profile_admin import board_enabled as be
+    assert be("hh", {"boards": {"hh": False}}) is False
+    assert be("hh", {}) is True
+    assert be("rabota", {"boards": {"rabota": True}}) is True
+    for f, marker_ in (("core/wave.py", 'борд hh выключен'),
+                       ("core/wave_rabota.py", 'борд rabota выключен')):
+        src = (BASE / f).read_text(encoding="utf-8")
+        assert marker_ in src, f"нет гейта борда в {f}"
+        assert "board_enabled" in src, f"{f} не на канонической функции"
+
     return True
 
 

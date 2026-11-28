@@ -45,7 +45,7 @@ const queriesRu = (n) => {
 
 // источник флага борда: конфиг engine.yml или дефолт реестра;
 // незнакомое слово — как есть
-const SOURCE_RU = { config: 'конфиг', default: 'дефолт' }
+const SOURCE_RU = { 'engine.yml': 'конфиг', config: 'конфиг', default: 'дефолт' }
 const sourceRu = (s) => (s == null || s === '' ? '?' : SOURCE_RU[s] ?? s)
 
 function Msg({ m }) {

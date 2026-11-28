@@ -64,6 +64,6 @@ boards:
 hh:
   queries:
   - frontend vue
-  - frontend typescript
-  - bitrix php
+  - typescript разработчик
+  - bitrix php разработчик
   - fullstack удаленно

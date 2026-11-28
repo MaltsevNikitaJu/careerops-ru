@@ -231,6 +231,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     cfg = load_engine_config()
+    from core.profile_admin import board_enabled as _be, load_engine as _le
+    if not _be("rabota", _le()):
+        print("✗ борд rabota выключен в профиле (/#profile → «Где ищем») — волна не стартует")
+        return 2
     ev = Events(EVENTS_PATH)
 
     limit = a.n if a.n is not None else \

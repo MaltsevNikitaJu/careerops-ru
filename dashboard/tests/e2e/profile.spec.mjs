@@ -3,7 +3,7 @@
 // pf-*, aria-label инпутов («<кред> — новое значение», «Запросы
 // <борд>»), role=switch у бордов. Canned-данные —
 // tests/e2e/mock-api.mjs (rabota_x_token задан с маской …9f2a,
-// hirehi_token не задан; борды hh/rabota вкл из конфига, hirehi
+// hirehi_token не задан; hh вкл из engine.yml, rabota/hirehi — дефолт
 // выключен по дефолту; PUT всегда 403 CSRF — canned-кейс).
 import { test, expect } from '@playwright/test'
 
@@ -31,7 +31,9 @@ test('01 профиль грузится: три секции, креды с м�
   const hh = page.locator('.pf-board', { hasText: 'hh.ru' })
   await expect(hh.locator('.pf-switch'))
     .toHaveAttribute('aria-checked', 'true')
-  await expect(page.locator('.pf-chip', { hasText: 'дефолт' }))
+  await expect(page.locator('.pf-chip', { hasText: 'дефолт' }).first())
+    .toBeVisible()
+  await expect(page.locator('.pf-chip', { hasText: 'конфиг' }).first())
     .toBeVisible()
   // запросы: обе textarea с canned-строками
   await expect(page.getByLabel('Запросы hh.ru'))

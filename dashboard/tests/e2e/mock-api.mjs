@@ -242,9 +242,9 @@ const PROFILE = {
       masked: '', set: false },
   ],
   boards: [
-    { id: 'hh', label: 'hh.ru', enabled: true, source: 'config' },
-    { id: 'rabota', label: 'rabota.ru', enabled: true, source: 'config' },
-    { id: 'hirehi', label: 'hirehi', enabled: false, source: 'default' },
+    { id: 'hh', label: 'hh.ru', enabled: true, source: 'engine.yml' },
+    { id: 'rabota', label: 'rabota.ru', enabled: true, source: 'default' },
+    { id: 'hirehi', label: 'hirehi', enabled: true, source: 'default' },
   ],
   queries: {
     hh: ['frontend разработчик', 'vue typescript'],

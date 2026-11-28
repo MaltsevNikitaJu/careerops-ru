@@ -137,7 +137,7 @@ def mask_resume(value: str) -> str:
 # ---------- чтение (GET /api/profile) ----------
 
 def load_engine(root=None) -> dict:
-    """config/engine.yml как dict (нет/кривой → {}): boards + queries."""
+    """config/engine.yml как dict (нет файла → {}; для волн/скана)."""
     return _read_yaml(_root(root), "config/engine.yml")
 
 

@@ -239,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
         print("✗ N должен быть ≥ 1")
         return 1
 
+    from core.profile_admin import board_enabled, load_engine
+    if not board_enabled("hh", load_engine()):
+        print("✗ борд hh выключен в профиле (/#profile → «Где ищем») — "
+              "волна не стартует")
+        return 2
     pipe = BASE / "data" / "pipeline.md"
     if not pipe.exists():  # чистый клон: подсказка, не traceback
         print("нет data/pipeline.md — конвейер ещё не наполнялся "
