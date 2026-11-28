@@ -129,15 +129,21 @@ def track_applied(cand: dict, vid: str) -> None:
     print(f"  ✓ трекер #{num}: rabota:{vid} applied")
 
 
-def run_one(vid: str, dry: bool) -> tuple[int, dict | None]:
+def run_one(vid: str, dry: bool, title: str = "") -> tuple[int, dict | None]:
     """Один кандидат: subprocess rabota_respond → (exit-код, JSON-итог).
 
     JSON-итог — последняя {...}-строка stdout воркера (воркер печатает
     его отдельно; прогресс идёт в stderr); exit 8 (personal) приходит
-    БЕЗ JSON. Хвост stderr печатаем человеку.
+    БЕЗ JSON. Хвост stderr печатаем человеку. title идёт воркеру флагом
+    --title (фикс A-4): он знает только vid, а события applied/already
+    без названия vacancy теряют смысл для витрины; list-аргумент
+    subprocess экранирует титул сам — shell-инъекция невозможна.
     """
-    cmd = [sys.executable, str(RABOTA_RESPOND), vid] + \
-        (["--dry"] if dry else [])
+    cmd = [sys.executable, str(RABOTA_RESPOND), vid]
+    if title:
+        cmd += ["--title", title]
+    if dry:
+        cmd.append("--dry")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True,
                            encoding="utf-8", errors="replace",
@@ -180,7 +186,7 @@ def run_wave(todo: list[dict], dry: bool, cfg: dict,
         vid = str(c.get("vid", "?"))
         print(f"\n=== [{i + 1}/{len(todo)}] rabota:{vid} "
               f"{c.get('title', '')}".rstrip())
-        code, js = spawn(vid, dry)
+        code, js = spawn(vid, dry, str(c.get("title") or ""))
         outcome = str((js or {}).get("outcome") or "")
         if code == 8:
             print("\n✗ СТОП волны: нет personal-конфига/resume_id (exit 8, "

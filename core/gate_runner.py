@@ -57,10 +57,18 @@ def liveness_of(url: str) -> str:
 
 
 def find_score(vid: str) -> tuple:
-    """(score, source) из Machine Summary отчётов или триаж-лога."""
-    for rep in sorted((BASE / "reports").glob("*.md")):
+    """(score, source) из Machine Summary отчётов или триаж-лога.
+
+    Фикс A-5: отчёты перебираются свежими первыми (mtime, не алфавит —
+    устаревший скор не должен затирать решение гейта), vid матчится по
+    границам числа (?<!\\d)vid(?!\\d) — «111111» не ловится внутри
+    «1111112» (чужой/соседний vid в тексте отчёта).
+    """
+    pat = re.compile(rf"(?<!\d){re.escape(vid)}(?!\d)")
+    for rep in sorted((BASE / "reports").glob("*.md"),
+                      key=lambda p: p.stat().st_mtime, reverse=True):
         t = rep.read_text(encoding="utf-8")
-        if vid in t and "```yaml" in t:
+        if pat.search(t) and "```yaml" in t:
             block = t.split("```yaml")[1].split("```")[0]
             try:
                 ms = yaml.safe_load(block)
@@ -69,7 +77,7 @@ def find_score(vid: str) -> tuple:
                 pass
     for ln in (BASE / "data" / "triage-log.tsv").read_text(encoding="utf-8") \
             .splitlines():
-        if vid in ln:
+        if pat.search(ln):
             m = re.search(r"(\d\.\d)/5", ln)
             if m:
                 return float(m.group(1)), "triage"
@@ -77,6 +85,36 @@ def find_score(vid: str) -> tuple:
 
 
 import yaml  # noqa: E402 (после функций — читается в find_score)
+
+
+def pick_fullstack(title: str) -> bool:
+    """Фуллстек-титул → резюме hh_resume_full (--full движку).
+
+    Точный порт hh_orchestrator.py:60 (READ-ONLY архив): тот же список
+    ключей и lower-нормализация. Фикс A-2: в порте ветка потерялась и
+    флаг --full не передавал никто — все отклики уходили с front-резюме.
+    """
+    t = (title or "").lower()
+    return any(k in t for k in ("fullstack", "фулстек", "full-stack",
+                                "full stack", "bitrix", "битрикс",
+                                "php", "backend", "бэкенд"))
+
+
+def gate_decision(score: float) -> str:
+    """Скор → решение гейта: 'skip' | 'maybe' | 'engine'. Чистая функция.
+
+    Движок (и боевой отклик) — только для ≥4.0 (apply/strong_apply,
+    этическая линия Apply из score_action/АРХИТЕКТУРЫ L3). Фикс A-3:
+    maybe_pass (3.5–3.99, «триаж прошёл, полная оценка ещё не делалась»)
+    раньше проваливался в движок — мёртвое условие
+    ``action == "maybe" and "maybe_pass" != action`` ловило только maybe.
+    """
+    action = recommendation_for(score)["action"]
+    if action == "skip":
+        return "skip"
+    if action in ("maybe", "maybe_pass"):
+        return "maybe"
+    return "engine"
 
 
 def run(vid: str, letter: Path | None, live: bool) -> int:
@@ -115,9 +153,10 @@ def run(vid: str, letter: Path | None, live: bool) -> int:
     score, src = find_score(vid)
     rec = recommendation_for(score)
     print(f"скор {score}/5 ({src}) → {rec['action']}: {rec['reason']}")
-    if rec["action"] == "skip":
+    decision = gate_decision(score)
+    if decision == "skip":
         return 2
-    if rec["action"] == "maybe" and "maybe_pass" != rec["action"]:
+    if decision == "maybe":
         print("⚠ maybe — требуется полная оценка перед откликом")
         return 3
 
@@ -131,8 +170,10 @@ def run(vid: str, letter: Path | None, live: bool) -> int:
         if v["verdict"] == "block":
             return 4
 
-    # 6) движок (dry по умолчанию)
+    # 6) движок (dry по умолчанию); фуллстек-титул → --full → hh_resume_full
     cmd = [sys.executable, str(REBUILD), vid]
+    if pick_fullstack(title):
+        cmd.append("--full")
     if not live:
         cmd.append("--dry")
     print(f"{ENGINE_MARKER} {'БОЙ' if live else 'DRY'} {' '.join(cmd[1:])}")

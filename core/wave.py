@@ -7,7 +7,11 @@
   * один воркер в момент времени: лок ProfileLock(PROFILE_HH, "wave")
     держится ВСЮ волну, снятие — в finally (параллельных воркеров нет);
   * кандидаты = parse_pending(hh) минус Events.is_done('hh', vid)
-    (applied/skipped больше не трогаем); нечисловой vid → skip с логом
+    (applied/skipped больше не трогаем) минус капча-очередь
+    Events.waiting_human('hh') по vid (captcha/need_human/anti_ai уже
+    ждут человека — фикс A-1: без этого вычета стоп «капча → СТОП волны»
+    превращается в стену, один и тот же vid доходит до движка каждый
+    запуск); нечисловой vid → skip с логом
     (int(vid)%3 в hh_worker падает на нечисловом — не крах волны);
   * каждый кандидат — subprocess `python core/gate_runner.py <vid>
     (--live|--dry)`; письма — короткие движковые, волна ничего не добавляет;
@@ -102,14 +106,26 @@ def parse_pending(root: Path, host_filter: str) -> list[dict]:
 
 
 def exclude_done(candidates: list[dict], events: Events,
-                 platform: str = "hh") -> list[dict]:
+                 platform: str = "hh",
+                 skip_waiting_human: bool = False) -> list[dict]:
     """Кандидаты минус закрытые: Events.is_done(platform, vid).
 
     applied/skipped по журналу больше не предлагаются воркеру. Записи без
     vid проходят насквозь — их отсекает вызывающий (нечисловой vid).
+
+    skip_waiting_human=True дополнительно вычитает капча-очередь
+    Events.waiting_human(platform) по vid (фикс A-1, порт вычета
+    captcha/need_human/anti_ai из hh_orchestrator.py:41): ждущие
+    человека не занимают слоты волны и не доходят до движка повторно.
+    Только hh (вычитает wave.py): на rabota капча не возникает (API),
+    wave_rabota вызывает без флага.
     """
-    return [c for c in candidates
+    done = [c for c in candidates
             if not (c.get("vid") and events.is_done(platform, str(c["vid"])))]
+    if not skip_waiting_human:
+        return done
+    wait = {str(r.get("vid")) for r in events.waiting_human(platform)}
+    return [c for c in done if str(c.get("vid", "")) not in wait]
 
 
 def next_pause(count: int, pacing: dict) -> int:
@@ -258,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
             # заметка ревью волны 3: нечисловой vid валит int(vid)%3 в
             # hh_worker — пропускаем с логом, волну не роняем
             print(f"· skip {c.get('url', '?')}: нечисловой vid")
-    todo = exclude_done(num, ev)[:limit]
+    todo = exclude_done(num, ev, skip_waiting_human=True)[:limit]
     print(f"волна hh {'DRY' if a.dry else 'БОЙ'}: Pending hh {len(cands)}, "
           f"к откату {len(todo)} (лимит {limit})")
     if not todo:

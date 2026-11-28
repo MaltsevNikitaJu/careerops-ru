@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """rabota_respond.py — отклик на вакансию rabota.ru по vid (порт wave-механики).
 
-    python engine/rabota_respond.py <vid> [--dry]
+    python engine/rabota_respond.py <vid> [--title "<титул>"] [--dry]
 
 Из старого rabota_worker.py перенесён ТОЛЬКО отклик: сессия-проверка
 (me.json, 401 → login_dead), create.json — авторизация куками браузерного
@@ -117,18 +117,27 @@ def _resume_id(cfg: dict) -> str | None:
     return str(rid) if rid else None
 
 
-def _finish(ev: Events, vid, status, code, r: dict) -> int:
-    """Итог: событие в журнал + JSON + exit-код."""
+def _finish(ev: Events, vid, status, code, r: dict,
+            title: str | None = None) -> int:
+    """Итог: событие в журнал + JSON + exit-код.
+
+    title (флаг --title от волны, фикс A-4) пишется в события
+    applied/already — как в оригинале rabota_worker.py:168,173: журнал
+    единственный источник истины, витрине нужны названия вакансий
+    (воркер сам титул не знает — vid без контекста).
+    """
     outcome = classify(status, code)
+    kw = {"title": title} if title else {}
     if outcome == "applied":
         rid_new = ((r.get("data") or {}).get("response") or {}).get(
             "response_id")
         ev.append("rabota", vid, "applied", status="applied",
-                  response_id=rid_new)
+                  response_id=rid_new, **kw)
         return _emit(vid, "applied", EXIT_APPLIED, response_id=rid_new)
     if outcome == "already":
         # дубль = задача решена (как в старом воркере: applied + how)
-        ev.append("rabota", vid, "applied", status="applied", how="already")
+        ev.append("rabota", vid, "applied", status="applied", how="already",
+                  **kw)
         return _emit(vid, "already", EXIT_ALREADY)
     if outcome == "not_found":
         ev.append("rabota", vid, "skipped", status="skipped",
@@ -146,7 +155,8 @@ def _finish(ev: Events, vid, status, code, r: dict) -> int:
     return _emit(vid, "unknown", EXIT_NOT_APPLIED)
 
 
-def _respond(vid: int, resume_id: str, dry: bool = False) -> int:
+def _respond(vid: int, resume_id: str, dry: bool = False,
+             title: str | None = None) -> int:
     """Один отклик: сессия → create.json → журнал. Вызывается под локом."""
     from playwright.sync_api import sync_playwright
 
@@ -189,7 +199,7 @@ def _respond(vid: int, resume_id: str, dry: bool = False) -> int:
                 r = _api(pg, "/api-web/v5/me/response/create.json", payload)
                 status, code = r.get("status"), _err_code(r)
 
-            return _finish(ev, vid, status, code, r)
+            return _finish(ev, vid, status, code, r, title=title)
         finally:
             ctx.close()
 
@@ -199,6 +209,9 @@ def main(argv=None) -> int:
         description="Отклик на вакансию rabota.ru по vid "
                     "(cookie-авторизация браузерного профиля)")
     ap.add_argument("vid", type=int, help="ID вакансии rabota (число)")
+    ap.add_argument("--title", default=None,
+                    help="титул вакансии — в события applied/already "
+                         "(передаёт волна; сам воркер знает только vid)")
     ap.add_argument("--dry", action="store_true",
                     help="проверить сессию, не отправляя отклик")
     args = ap.parse_args(argv)
@@ -220,7 +233,7 @@ def main(argv=None) -> int:
     PROFILE_RABOTA.mkdir(parents=True, exist_ok=True)
     with ProfileLock(PROFILE_RABOTA):
         try:
-            return _respond(args.vid, rid, dry=args.dry)
+            return _respond(args.vid, rid, dry=args.dry, title=args.title)
         except SystemExit:
             raise
         except Exception as e:  # крах ≠ not_applied: оркестратор обязан видеть
