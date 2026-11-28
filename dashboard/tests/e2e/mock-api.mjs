@@ -8,7 +8,10 @@
 // фильтры portal/status-группа/score_min/q/sort/page (страница 24);
 // группы статусов — реестр STATUS_GROUPS; деталь = колонки + jd_text +
 // report{num,score,decision} + timeline[{date,from,to,source}] +
-// jd_fetched; ?fetch_jd=1 → 403 CSRF-гвард. CORS не нужен: в e2e фронт
+// jd_fetched; ?fetch_jd=1 → 403 CSRF-гвард. Профиль (#/profile):
+// GET /api/profile — canned-данные (все значения выдуманные),
+// PUT /api/profile/{creds,boards,queries} → всегда 403 CSRF-гвард
+// (canned-кейс, см. ниже). CORS не нужен: в e2e фронт
 // ходит через vite-прокси (same-origin).
 //
 // Осознанные отличия от боевого API (только внутри canned-логики):
@@ -16,7 +19,9 @@
 //    FTS-префикс-токены + LIKE по титулу — на однословных латинских
 //    тестовых запросах поведение совпадает;
 //  - ?fetch_jd=1 отвечает 403 всегда: canned-кейс «внятная ошибка» —
-//    в e2e браузер честный same-origin и реальный гвард бы пропустил.
+//    в e2e браузер честный same-origin и реальный гвард бы пропустил;
+//  - профильные PUT отвечают 403 всегда — тот же canned-кейс CSRF: e2e
+//    проверяет внятную инлайн-ошибку фронтенда, а не запись в конфиги.
 //
 // Запуск: E2E_API_PORT=8799 node tests/e2e/mock-api.mjs (порт из env;
 // в e2e его поднимает webServer из playwright.config.mjs).
@@ -212,7 +217,45 @@ const ROUTES = {
   ] }),
   '/api/index/stats': () => ({ jobs: 30, jd_texts: 1, events: 6,
     reports: REPORTS.length, fts: true, build_stamp: 'e2e-mock' }),
+  // Профиль (#/profile): контракт specs/2026-11-28-profile-page.md.
+  // Все значения выдуманные (мок = код, персональных данных нет):
+  // один кред задан (маска), один нет; борды hh/rabota из конфига,
+  // hirehi — дефолт выключен; запросы по два на борд.
+  '/api/profile': () => PROFILE,
 }
+
+const PROFILE = {
+  who: {
+    name: 'Алекс Конвейер', city: 'Москва', salary_floor: 100000,
+    remote_only: true,
+    thresholds: { strong_apply: 4.5, apply: 4.0, maybe: 3.0,
+      triage_pass: 3.5 },
+    cadence: { applied_first: 7, applied_subsequent: 7, applied_max: 2,
+      responded_initial: 1 },
+    resumes: { front_masked: 'a1b2c3…', full_masked: 'd4e5f6…' },
+    cv_exists: true,
+  },
+  creds: [
+    { key: 'rabota_x_token', label: 'rabota.ru · X-токен',
+      masked: '…9f2a', set: true },
+    { key: 'hirehi_token', label: 'hirehi · API-токен',
+      masked: '', set: false },
+  ],
+  boards: [
+    { id: 'hh', label: 'hh.ru', enabled: true, source: 'config' },
+    { id: 'rabota', label: 'rabota.ru', enabled: true, source: 'config' },
+    { id: 'hirehi', label: 'hirehi', enabled: false, source: 'default' },
+  ],
+  queries: {
+    hh: ['frontend разработчик', 'vue typescript'],
+    rabota: ['разработчик удаленно', 'frontend удаленно'],
+  },
+}
+
+// Профильные PUT: canned-кейс CSRF-гварда (как ?fetch_jd=1) — всегда
+// 403, тело запроса не разбирается и никуда не пишется.
+const PUT_ROUTES = new Set(['/api/profile/creds', '/api/profile/boards',
+  '/api/profile/queries'])
 
 const send = (res, code, obj) => {
   const body = JSON.stringify(obj)
@@ -224,6 +267,17 @@ const send = (res, code, obj) => {
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, `http://127.0.0.1:${PORT}`)
   const path = u.pathname.replace(/\/+$/, '') || '/'
+  if (req.method === 'PUT') {
+    // слить тело, не рвать keep-alive; canned-гвард — см. PUT_ROUTES
+    req.resume()
+    if (PUT_ROUTES.has(path)) {
+      send(res, 403,
+        { error: 'CSRF-гвард: кросс-сайтовый запрос отклонён' })
+    } else {
+      send(res, 405, { error: `метод ${req.method} не поддерживается` })
+    }
+    return
+  }
   if (req.method !== 'GET') {
     send(res, 405, { error: `метод ${req.method} не поддерживается` })
     return
