@@ -380,6 +380,7 @@ export default function ArchitectureMap() {
       <div className="topbar">
         <a className="am-back" href="#/">Монитор</a>
         <a className="am-back" href="#/jobs">Вакансии</a>
+        <a className="am-back" href="#/profile">Профиль</a>
         <h1>careerops-ru · карта архитектуры</h1>
         <span className="sub">стратегическая сессия · v{META.version} · {META.updated}</span>
         <span className="spacer" />

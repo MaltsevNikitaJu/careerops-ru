@@ -1,0 +1,170 @@
+/* ProfilePage.css — страница профиля (#/profile): креды бордов,
+   где ищем (борды + запросы), кто я. Живёт в токенах theme.css;
+   плотность важнее украшательства; моно — для масок/ключей/чисел;
+   цвет — только информация (good = успех, warn-ink = ошибка/удаление). */
+
+/* ── карточки секций ─────────────────────────────────────────────────── */
+.pf-card {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 12px; padding: 16px 16px 14px; margin-bottom: 12px;
+}
+.pf-card h2 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+.pf-card .sub { color: var(--text-muted); font-size: 12px; margin: 0 0 10px; }
+
+/* ── нав-ссылки и кнопки (гигиена: .theme-btn — только темам) ────────── */
+.pf-nav-link, .pf-btn {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 8px; padding: 5px 12px;
+  font: inherit; cursor: pointer; text-decoration: none;
+  display: inline-block; flex: none;
+}
+.pf-nav-link:hover, .pf-btn:hover { color: var(--text-primary); }
+.pf-nav-link:focus-visible, .pf-btn:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 1px;
+}
+.pf-btn:disabled { opacity: 0.45; cursor: default; }
+.pf-btn:disabled:hover { color: var(--text-secondary); }
+/* «да» в подтверждении удаления — единственный опасный жест */
+.pf-danger {
+  color: var(--warn-ink);
+  border-color: color-mix(in srgb, var(--warn-ink) 45%, transparent);
+}
+.pf-danger:hover { color: var(--warn-ink); }
+
+/* ── инлайн-сообщения ────────────────────────────────────────────────── */
+.pf-msg { font-size: 12px; line-height: 1.4; }
+.pf-ok { color: var(--good); }
+.pf-err { color: var(--warn-ink); }
+
+/* ── креды ────────────────────────────────────────────────────────────── */
+.pf-cred { padding: 10px 0 2px; }
+.pf-cred + .pf-cred { border-top: 1px solid var(--grid); }
+.pf-cred-head {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+}
+.pf-cred-label { color: var(--text-primary); font-size: 13px;
+  font-weight: 500; }
+.pf-cred-mask, .pf-cred-unset {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.pf-cred-mask { color: var(--text-secondary); }
+.pf-cred-unset { color: var(--text-muted); }
+.pf-cred-form {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 7px;
+}
+.pf-cred-form input {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-primary); border-radius: 8px; padding: 5px 10px;
+  font: inherit; font-size: 13px; flex: 1 1 200px; min-width: 150px;
+}
+.pf-cred-form input:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 1px;
+}
+.pf-cred-form input::placeholder { color: var(--text-muted); }
+.pf-confirm {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--warn-ink); font-size: 12.5px;
+}
+
+/* ── борды: переключатель-свитч + подпись + бейдж источника ──────────── */
+.pf-board {
+  display: flex; align-items: center; gap: 10px; padding: 8px 0;
+  flex-wrap: wrap;
+}
+.pf-board + .pf-board { border-top: 1px solid var(--grid); }
+.pf-board-label { color: var(--text-primary); font-size: 13px; }
+.pf-chip {
+  font-size: 10.5px; line-height: 1; padding: 3px 8px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-secondary);
+  white-space: nowrap; flex: none;
+}
+.pf-switch {
+  position: relative; width: 36px; height: 20px; flex: none;
+  border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface-1); cursor: pointer; padding: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.pf-switch .pf-knob {
+  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--text-muted);
+  transition: transform 0.15s, background 0.15s;
+}
+.pf-switch.pf-on {
+  background: color-mix(in srgb, var(--series-1) 20%, transparent);
+  border-color: color-mix(in srgb, var(--series-1) 45%, transparent);
+}
+.pf-switch.pf-on .pf-knob {
+  transform: translateX(16px); background: var(--series-1);
+}
+.pf-switch:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 2px;
+}
+.pf-switch:disabled { opacity: 0.5; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .pf-switch, .pf-switch .pf-knob { transition: none; }
+}
+
+/* ── запросы: textarea построчно ──────────────────────────────────────── */
+.pf-qrow {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--grid);
+}
+.pf-q { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pf-q-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pf-q-label {
+  color: var(--text-secondary); font-size: 12.5px; font-weight: 500;
+}
+.pf-q textarea {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-primary); border-radius: 8px; padding: 7px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px; line-height: 1.6; resize: vertical; min-height: 70px;
+  width: 100%;
+}
+.pf-q textarea:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 1px;
+}
+.pf-q textarea::placeholder { color: var(--text-muted); }
+
+/* ── кто я: плитки ────────────────────────────────────────────────────── */
+.pf-who {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 10px;
+}
+.pf-tile {
+  background: var(--page); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 12px 9px; min-width: 0;
+}
+.pf-tile .label { color: var(--text-secondary); font-size: 11.5px; }
+.pf-tile .value {
+  color: var(--text-primary); font-size: 13.5px; font-weight: 500;
+  margin-top: 2px; overflow-wrap: anywhere;
+}
+.pf-tile .note { color: var(--text-muted); font-size: 10.5px; margin-top: 2px; }
+.pf-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.pf-small { font-size: 12px; font-weight: 400; }
+
+/* ── загрузка / ошибка страницы ───────────────────────────────────────── */
+.pf-loading {
+  border: 1px dashed var(--axis); border-radius: 10px;
+  padding: 30px 20px; text-align: center; color: var(--text-secondary);
+  font-size: 13px;
+}
+.pf-banner {
+  border: 1px solid color-mix(in srgb, var(--warn-ink) 35%, transparent);
+  background: color-mix(in srgb, var(--warn-ink) 5%, transparent);
+  border-radius: 10px; padding: 10px 14px; margin-bottom: 12px;
+  font-size: 12.5px; color: var(--text-secondary);
+}
+.pf-banner b { color: var(--text-primary); }
+
+/* ── узкие экраны ─────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .pf-qrow { grid-template-columns: 1fr; }
+  .pf-who { grid-template-columns: 1fr 1fr; }
+}

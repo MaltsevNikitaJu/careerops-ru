@@ -10,6 +10,26 @@ export async function get(path) {
   return r.json()
 }
 
+// PUT с JSON-телом (профиль-пульт: creds/boards/queries). Ошибка
+// несёт статус (e.status: 403 CSRF-гвард и т.п.) и текст error из
+// тела, если бэк его прислал, — страница показывает внятный инлайн,
+// а не сырой fetch-мусор.
+export async function put(path, body) {
+  const r = await fetch(`${BASE}${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!r.ok) {
+    let detail = ''
+    try { detail = String((await r.json())?.error || '') } catch { /* тело не JSON */ }
+    const e = new Error(`${path}: ${r.status}${detail ? ` — ${detail}` : ''}`)
+    e.status = r.status
+    throw e
+  }
+  return r.json()
+}
+
 export function useApi(paths) {
   const [data, setData] = React.useReducer(
     (s, a) => ({ ...s, ...a }), {})

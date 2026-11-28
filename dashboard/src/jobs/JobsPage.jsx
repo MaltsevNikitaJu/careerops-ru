@@ -144,6 +144,7 @@ export default function JobsPage() {
         <span className="sub">все вакансии конвейера</span>
         <span className="spacer" />
         <a className="jp-nav-link" href="#/">Монитор</a>
+        <a className="jp-nav-link" href="#/profile">Профиль</a>
         <a className="jp-nav-link" href="#/arch">Карта архитектуры</a>
         <button className="theme-btn" onClick={() =>
           setTheme(theme === 'dark' ? 'light' : 'dark')}>

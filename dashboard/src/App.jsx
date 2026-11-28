@@ -7,6 +7,7 @@ import { useApi } from './api.js'
 import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
+import ProfilePage from './profile/ProfilePage.jsx'
 
 function useHashRoute() {
   const [h, setH] = React.useState(() => window.location.hash)
@@ -243,6 +244,9 @@ function Monitor() {
         <a className="theme-btn" href="#/jobs"
           style={{ textDecoration: 'none', display: 'inline-block' }}>
           Вакансии</a>
+        <a className="theme-btn" href="#/profile"
+          style={{ textDecoration: 'none', display: 'inline-block' }}>
+          Профиль</a>
         <a className="theme-btn" href="#/arch"
           style={{ textDecoration: 'none', display: 'inline-block' }}>
           Карта архитектуры</a>
@@ -334,6 +338,7 @@ export default function App() {
     )
   }
   if (route.startsWith('#/jobs')) return <JobsPage />
+  if (route.startsWith('#/profile')) return <ProfilePage />
   if (route.startsWith('#/arch')) return <ArchitectureMap />
   return <Monitor />
 }

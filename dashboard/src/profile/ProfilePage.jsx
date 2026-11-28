@@ -1,0 +1,371 @@
+// ProfilePage.jsx — пульт настроек конвейера (#/profile).
+// Данные: GET /api/profile; изменения — PUT /api/profile/{creds,
+// boards, queries} (контракт — specs/2026-11-28-profile-page.md).
+// Пульт, а не источник истины: значение креда целиком никогда не
+// возвращается (GET отдаёт маску), «кто я» — только чтение.
+// Подтверждения — инлайн «да/нет» (не window.confirm), успех/ошибка —
+// строкой у действия: 403 → CSRF-текст, сетевой фейл → «API недоступен».
+import React from 'react'
+import { get, put } from '../api.js'
+import './ProfilePage.css'
+
+// Текст PUT-ошибки: 403 — внятный CSRF-текст (гвард _same_site);
+// ответа нет вообще (сеть/сервер вниз) — «API недоступен»; прочие
+// статусы — как пришли (fail-visible: детали бэка видны сразу).
+function putErrText(e) {
+  if (e && e.status === 403) return 'нет прав (CSRF) — открой из интерфейса'
+  if (!e || e.status == null) return 'API недоступен'
+  return String(e.message || e)
+}
+
+// узкий неразрывный пробел: тысячи не рвутся при переносе
+// (как formatSalary в jobs)
+const THIN = String.fromCharCode(0x202f)
+const rub = (n) => (n == null || n === '' ? '—'
+  : `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, THIN)} ₽`)
+
+// thresholds/cadence — словари profile.yml; ключи показываем как есть
+// (моно, это канон), значения через « · ». Чужая форма (строка/массив)
+// — тоже как есть: страница не молчит под «???».
+const dictRu = (d) => {
+  if (d == null) return '—'
+  if (typeof d !== 'object') return String(d)
+  const rows = Object.entries(d).map(([k, v]) => `${k} ${v}`)
+  return rows.length ? rows.join(' · ') : '—'
+}
+
+const queriesRu = (n) => {
+  const a = Math.abs(n) % 100
+  const b = a % 10
+  if (a > 10 && a < 20) return 'запросов'
+  if (b === 1) return 'запрос'
+  if (b > 1 && b < 5) return 'запроса'
+  return 'запросов'
+}
+
+// источник флага борда: конфиг engine.yml или дефолт реестра;
+// незнакомое слово — как есть
+const SOURCE_RU = { config: 'конфиг', default: 'дефолт' }
+const sourceRu = (s) => (s == null || s === '' ? '?' : SOURCE_RU[s] ?? s)
+
+function Msg({ m }) {
+  if (!m) return null
+  return (
+    <span className={`pf-msg ${m.kind === 'ok' ? 'pf-ok' : 'pf-err'}`}
+      role="status">{m.text}</span>
+  )
+}
+
+// Кред борда: маска или «не задан», инпут «новое значение» +
+// «Сохранить». Пустой инпут на заданном креде = «Удалить» —
+// сначала инлайн-подтверждение «да/нет», только потом PUT.
+function CredRow({ cred, putCred }) {
+  const [value, setValue] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [msg, setMsg] = React.useState(null)
+  const [ask, setAsk] = React.useState(false)
+
+  const doPut = async (v) => {
+    setAsk(false)
+    setBusy(true)
+    setMsg(null)
+    try {
+      await putCred(cred.key, v)
+      setValue('')
+      setMsg(v ? { kind: 'ok', text: 'Сохранено' }
+        : { kind: 'ok', text: 'Кред удалён' })
+    } catch (e) {
+      setMsg({ kind: 'err', text: putErrText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onSave = () => {
+    const v = value.trim()
+    if (!v) {
+      // пусто на заданном креде — удаление, переспросить;
+      // на незаданном — сохранять нечего
+      if (cred.set) setAsk(true)
+      return
+    }
+    doPut(v)
+  }
+
+  return (
+    <div className="pf-cred">
+      <div className="pf-cred-head">
+        <span className="pf-cred-label">{cred.label || cred.key}</span>
+        <span className={cred.set ? 'pf-cred-mask' : 'pf-cred-unset'}>
+          {cred.set ? (cred.masked || 'задан') : 'не задан'}
+        </span>
+      </div>
+      <div className="pf-cred-form">
+        <input type="password" autoComplete="off" spellCheck="false"
+          value={value} disabled={busy}
+          aria-label={`${cred.label || cred.key} — новое значение`}
+          placeholder="новое значение…"
+          onChange={(e) => {
+            setValue(e.target.value)
+            setAsk(false)
+            setMsg(null)
+          }} />
+        <button type="button" className="pf-btn" onClick={onSave}
+          disabled={busy}>
+          {busy ? 'Сохраняю…' : 'Сохранить'}
+        </button>
+        {ask && (
+          <span className="pf-confirm">
+            удалить кред?
+            <button type="button" className="pf-btn pf-danger"
+              disabled={busy} onClick={() => doPut('')}>да</button>
+            <button type="button" className="pf-btn"
+              disabled={busy} onClick={() => setAsk(false)}>нет</button>
+          </span>
+        )}
+        <Msg m={msg} />
+      </div>
+    </div>
+  )
+}
+
+// Борд: переключатель вкл/выкл + подпись + бейдж источника флага.
+// Состояние меняем только после подтверждения бэка — страница не
+// врёт оптимизмом; ошибка возвращается инлайн к строке.
+function BoardRow({ board, putBoard }) {
+  const [busy, setBusy] = React.useState(false)
+  const [err, setErr] = React.useState(null)
+  const flip = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      await putBoard(board.id, !board.enabled)
+    } catch (e) {
+      setErr(putErrText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="pf-board">
+      <button type="button" role="switch"
+        aria-checked={board.enabled ? 'true' : 'false'}
+        aria-label={board.label || board.id}
+        className={`pf-switch${board.enabled ? ' pf-on' : ''}`}
+        disabled={busy} onClick={flip}>
+        <span className="pf-knob" />
+      </button>
+      <span className="pf-board-label">{board.label || board.id}</span>
+      <span className="pf-chip">{sourceRu(board.source)}</span>
+      {err && <span className="pf-msg pf-err" role="alert">{err}</span>}
+    </div>
+  )
+}
+
+// Запросы одного борда: textarea, строка = запрос. «Сохранить»
+// шлёт массив (трим + без пустых); после успеха бокс приводится
+// к канонической форме — одна строка на запрос.
+function QueriesBox({ board, label, queries, putQueries }) {
+  const [text, setText] = React.useState((queries ?? []).join('\n'))
+  const [busy, setBusy] = React.useState(false)
+  const [msg, setMsg] = React.useState(null)
+  const dirty = text !== (queries ?? []).join('\n')
+
+  const save = async () => {
+    const list = text.split('\n').map((s) => s.trim()).filter(Boolean)
+    setBusy(true)
+    setMsg(null)
+    try {
+      await putQueries(board, list)
+      setText(list.join('\n'))
+      setMsg({ kind: 'ok',
+        text: `Сохранено: ${list.length} ${queriesRu(list.length)}` })
+    } catch (e) {
+      setMsg({ kind: 'err', text: putErrText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const rows = Math.min(8, Math.max(3, text.split('\n').length + 1))
+  return (
+    <div className="pf-q">
+      <div className="pf-q-head">
+        <span className="pf-q-label">{label}</span>
+        <button type="button" className="pf-btn" onClick={save}
+          disabled={busy || !dirty}>
+          {busy ? 'Сохраняю…' : 'Сохранить'}
+        </button>
+        <Msg m={msg} />
+      </div>
+      <textarea aria-label={`Запросы ${label}`} rows={rows}
+        spellCheck="false" value={text} disabled={busy}
+        placeholder="один запрос в строке"
+        onChange={(e) => { setText(e.target.value); setMsg(null) }} />
+    </div>
+  )
+}
+
+function WhoTile({ label, value, note, mono, small }) {
+  return (
+    <div className="pf-tile">
+      <div className="label">{label}</div>
+      <div className={`value${mono ? ' pf-mono' : ''}${small ? ' pf-small' : ''}`}>
+        {value}
+      </div>
+      {note ? <div className="note">{note}</div> : null}
+    </div>
+  )
+}
+
+export default function ProfilePage() {
+  const [theme, setTheme] = React.useState(() =>
+    localStorage.getItem('theme') ||
+    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+  React.useEffect(() => {
+    if (theme === 'system') document.documentElement
+      .removeAttribute('data-theme')
+    else document.documentElement.dataset.theme = theme
+    localStorage.setItem('theme', theme)
+  }, [theme])
+
+  const [data, setData] = React.useState(null)
+  const [err, setErr] = React.useState(null)
+  const [loading, setLoading] = React.useState(true)
+  // бэк — источник истины: после PUT его ответ фиксируется
+  // в рабочей копии (маска/флаг/список), без перечитывания страницы
+  const [creds, setCreds] = React.useState([])
+  const [boards, setBoards] = React.useState([])
+  const [queries, setQueries] = React.useState({})
+
+  React.useEffect(() => {
+    let live = true
+    get('/api/profile')
+      .then((d) => {
+        if (!live) return
+        // рабочие копии для правок — в том же batch, что и data:
+        // секции маунтятся сразу с данными (QueriesBox снимает
+        // снапшот текста при маунте, опоздание эффектом = пусто)
+        setData(d)
+        setCreds(d.creds ?? [])
+        setBoards(d.boards ?? [])
+        setQueries(d.queries ?? {})
+        setLoading(false)
+      })
+      .catch((e) => { if (live) { setErr(String(e)); setLoading(false) } })
+    return () => { live = false }
+  }, [])
+
+  const putCred = async (key, value) => {
+    const r = await put('/api/profile/creds', { key, value })
+    setCreds((cs) => cs.map((c) => (c.key === key
+      ? { ...c, masked: r.masked ?? '', set: value !== '' } : c)))
+    return r
+  }
+  const putBoard = async (id, enabled) => {
+    const r = await put('/api/profile/boards', { id, enabled })
+    setBoards((bs) => bs.map((b) => (b.id === id ? { ...b, enabled } : b)))
+    return r
+  }
+  const putQueries = async (board, list) => {
+    const r = await put('/api/profile/queries', { board, queries: list })
+    setQueries((q) => ({ ...q, [board]: list }))
+    return r
+  }
+
+  const who = data?.who
+  const resumes = who?.resumes ?? {}
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <h1>careerops-ru · профиль</h1>
+        <span className="sub">пульт настроек: креды, борды,
+          запросы, кто я</span>
+        <span className="spacer" />
+        <a className="pf-nav-link" href="#/">Монитор</a>
+        <a className="pf-nav-link" href="#/jobs">Вакансии</a>
+        <a className="pf-nav-link" href="#/arch">Карта архитектуры</a>
+        <button className="theme-btn" onClick={() =>
+          setTheme(theme === 'dark' ? 'light' : 'dark')}>
+          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
+        </button>
+      </div>
+
+      {err && (
+        <div className="pf-banner"><b>API недоступен:</b> {err}<br />
+          Запусти <b>python core/dashboard_api.py</b></div>
+      )}
+
+      {loading && !err && (
+        <div className="pf-loading">Тяну профиль из конфигов…</div>
+      )}
+
+      {data && (
+        <>
+          <section className="pf-card">
+            <h2>Креды бордов</h2>
+            <p className="sub">токены живут в config/secrets.yml (вне git);
+              GET отдаёт только маску (последние 4 символа), новое
+              значение заменяет кред целиком; пустое значение
+              на заданном креде = удалить</p>
+            {creds.length === 0 ? (
+              <div className="empty">креды пока не заведены</div>
+            ) : creds.map((c) => (
+              <CredRow key={c.key} cred={c} putCred={putCred} />
+            ))}
+          </section>
+
+          <section className="pf-card">
+            <h2>Где ищем</h2>
+            <p className="sub">выключенный борд не сканируется и в волны
+              не попадает; бейдж — откуда флаг: конфиг (engine.yml)
+              или дефолт реестра</p>
+            {boards.length === 0 ? (
+              <div className="empty">реестр бордов пуст</div>
+            ) : boards.map((b) => (
+              <BoardRow key={b.id} board={b} putBoard={putBoard} />
+            ))}
+            <div className="pf-qrow">
+              <QueriesBox board="hh" label="hh.ru"
+                queries={queries.hh ?? []} putQueries={putQueries} />
+              <QueriesBox board="rabota" label="rabota.ru"
+                queries={queries.rabota ?? []} putQueries={putQueries} />
+            </div>
+          </section>
+
+          <section className="pf-card">
+            <h2>Кто я</h2>
+            <p className="sub">profile.yml — только чтение; правки в файле
+              (это канон профиля, не пульт)</p>
+            <div className="pf-who">
+              <WhoTile label="Имя" value={who?.name || '—'} />
+              <WhoTile label="Город" value={who?.city || '—'} />
+              <WhoTile label="Флор" value={rub(who?.salary_floor)}
+                note="ниже — не откликаемся" mono />
+              <WhoTile label="Удалёнка"
+                value={who?.remote_only ? 'только удалёнка' : 'не обязательна'} />
+              <WhoTile label="Пороги скора" value={dictRu(who?.thresholds)}
+                mono small />
+              <WhoTile label="Каденция follow-up"
+                value={dictRu(who?.cadence)} note="дни" mono small />
+              <WhoTile label="Резюме hh" mono small
+                value={`front ${resumes.front_masked || '—'} · `
+                  + `full ${resumes.full_masked || '—'}`}
+                note="маски: первые 6 символов" />
+              <WhoTile label="cv.md"
+                value={who?.cv_exists ? 'есть' : 'нет'}
+                note="база для тайлоренных CV" />
+            </div>
+          </section>
+        </>
+      )}
+
+      <footer className="f">
+        настройки: config/profile.yml · config/engine.yml ·
+        config/secrets.yml (маски) — через core/dashboard_api.py ·
+        каждое изменение пишется в data/profile-actions.log
+      </footer>
+    </div>
+  )
+}
