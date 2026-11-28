@@ -63,6 +63,13 @@ from core.store import ScanHistory
 
 DIST = BASE / "dashboard" / "dist"
 BUILD_HINT = "собери фронт: cd dashboard && npm run build"
+# Локальные источники, которым эхается ACAO (security-фикс пуш-ревью):
+# сам API (dist same-origin), dev/preview порты vite
+ALLOWED_ORIGINS = {
+    "http://127.0.0.1:8765", "http://localhost:8765",
+    "http://127.0.0.1:5180", "http://localhost:5180",
+    "http://127.0.0.1:4173", "http://localhost:4173",
+}
 
 # Content-Type статики dist по расширению (выход vite: html/js/css,
 # шрифты, иконки); неизвестное расширение — octet-stream
@@ -520,6 +527,15 @@ class Handler(BaseHTTPRequestHandler):
             m = _JOB_ROUTE.match(path)
             if m:  # /api/job/<job_key> — параметрический роут витрины
                 key = unquote(m.group(1))
+                # fetch_jd — меняющее состояние действие (SSR-фетч борда
+                # + запись в jds/): CSRF-гвард пуш-ревью. Браузер честного
+                # UI шлёт Sec-Fetch-Site: same-origin и Origin из
+                # ALLOWED_ORIGINS; <img>-стрелка чужого сайта — cross-site
+                if _one(q, "fetch_jd") == "1" and not self._same_site():
+                    self._send(403, {
+                        "error": "fetch_jd отклонён: кросс-сайтовый "
+                                 "запрос (CSRF-гвард)"})
+                    return
                 warn = _ensure_index()
                 body = job_detail(key, q)
                 if body is None:
@@ -543,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type",
                          "application/json; charset=utf-8")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self._cors()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -551,10 +567,33 @@ class Handler(BaseHTTPRequestHandler):
     def _send_file(self, code: int, body: bytes, ctype: str):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self._cors()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _cors(self):
+        """ACAO только для известных локальных источников (security-фикс
+        пуш-ревью: '*' открывал API любому сайту в браузере). Dist
+        раздаётся этим же сервером (same-origin, заголовок не нужен);
+        dev/preview-порты vite — точечным эхом Origin."""
+        origin = self.headers.get("Origin", "")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+
+    def _same_site(self) -> bool:
+        """Истинность источника запроса для меняющих состояние действий:
+        Sec-Fetch-Site отсутствует (curl/CLI/тест-стаб) или same-origin/
+        same-site; Origin, если браузер его прислал, — из ALLOWED_ORIGINS."""
+        hs = getattr(self, "headers", None)
+        if hs is None:
+            return True
+        sfs = (hs.get("Sec-Fetch-Site") or "").strip()
+        if sfs and sfs not in ("same-origin", "same-site", "none"):
+            return False
+        origin = (hs.get("Origin") or "").strip()
+        return not origin or origin in ALLOWED_ORIGINS
 
     def log_message(self, fmt, *args):
         pass  # тихий сервер; ошибки — в ответах

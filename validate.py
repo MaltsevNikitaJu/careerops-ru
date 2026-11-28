@@ -2627,6 +2627,46 @@ def t_vitrina_api():
 
 check("jobs-листинг/фильтры/FTS+LIKE/деталь/fetch_jd/роуты", t_vitrina_api)
 
+print("=== 43. Security: CORS-allowlist + CSRF-гвард fetch_jd ===")
+
+
+def t_api_security():
+    from core import dashboard_api as api
+    # CORS: эхо только известных источников, звёздочки в коде нет
+    assert "http://localhost:5180" in api.ALLOWED_ORIGINS
+    assert "http://127.0.0.1:8765" in api.ALLOWED_ORIGINS
+    src = (BASE / "core" / "dashboard_api.py").read_text(encoding="utf-8")
+    assert 'Allow-Origin", "*"' not in src, "ACAO * вернулся в код"
+    # CSRF-гвард _same_site: чистый CLI-вызов и честный браузер — да;
+    # <img>-стрелка чужого сайта (Sec-Fetch-Site: cross-site / Origin
+    # evil.com) — нет
+    h = api.Handler.__new__(api.Handler)
+
+    def hdrs(**kw):
+        lower = {k.lower(): v for k, v in kw.items()}
+
+        class H:
+            def get(self, k, d=""):
+                return lower.get(k.lower(), d)
+        h.headers = H()
+        return h
+
+    assert hdrs()._same_site() is True, "CLI (без заголовков) должен уметь"
+    assert hdrs(**{"Sec-Fetch-Site": "same-origin"})._same_site() is True
+    assert hdrs(**{"Sec-Fetch-Site": "cross-site"})._same_site() is False, \
+        "CSRF-стрелка прошла"
+    assert hdrs(**{"Origin": "http://evil.example"})._same_site() is False, \
+        "чужой Origin прошёл"
+    assert hdrs(**{"Origin": "http://localhost:5180"})._same_site() is True
+    assert hdrs(**{"Sec-Fetch-Site": "same-origin",
+                  "Origin": "http://evil.example"})._same_site() is False
+    # гвард реально стоит на fetch-ветке роута
+    assert "_same_site()" in src and "CSRF-гвард" in src
+    return True
+
+
+check("CORS-allowlist/_same_site/гвард на fetch-ветке", t_api_security)
+
 # Секция Task 1 (human-ui): группы статусов в /api/jobs — реестр
 # STATUS_GROUPS (константа API-модуля; каждый код боевой базы и все
 # писатели канона обязаны попасть ровно в одну группу), статус-фильтр
