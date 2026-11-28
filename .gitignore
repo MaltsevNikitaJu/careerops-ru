@@ -40,6 +40,10 @@ venv/
 dashboard/node_modules/
 dashboard/dist/
 
+# === E2E (Playwright): артефакты прогонов ===
+dashboard/test-results/
+dashboard/playwright-report/
+
 # === Скрины/мусор ===
 *.png
 .playwright-mcp/

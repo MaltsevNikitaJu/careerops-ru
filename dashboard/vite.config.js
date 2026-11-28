@@ -6,7 +6,10 @@ export default defineConfig({
   server: {
     port: 5180,
     proxy: {
-      '/api': 'http://127.0.0.1:8765',
+      // боевой API — 8765; в e2e (tests/e2e) прокси уходит на мок
+      '/api': process.env.E2E_API_PORT
+        ? `http://127.0.0.1:${process.env.E2E_API_PORT}`
+        : 'http://127.0.0.1:8765',
     },
   },
 })

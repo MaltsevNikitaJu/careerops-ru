@@ -75,6 +75,9 @@ cd dashboard && npm install && npm run dev   # http://localhost:5180
 Либо всё сразу с одного места: `run.bat` (проверит python/модули,
 подскажет про волны и поднимет API).
 
+E2E-смоук витрины (Playwright на мок-API — без Python и боевых данных):
+`cd dashboard && npm install && npx playwright install chromium && npm run test:e2e`.
+
 ### Движок откликов
 
 Движок живёт в `engine/` (воркеры hh/rabota/hirehi, 1 вакансия = 1
