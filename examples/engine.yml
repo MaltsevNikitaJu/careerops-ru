@@ -54,7 +54,22 @@ kz_markers:
 - 'KZT'
 - 'казахстан'
 
-# Позитивные маски rabota: вакансия должна матчить хотя бы одну
+# Позитивные маски # Борды скана: вкл/выкл (профиль UI пишет сюда; отсутствие = включён)
+boards:
+  hh: true
+  rabota: true
+  hirehi: true
+  habr: true
+  vakradar: true
+  dreamjob: false
+
+# Запросы поиска hh (RSS; отсутствие = стандартные 4)
+hh:
+  queries:
+  - frontend удаленно
+  - EXAMPLE_ЗАПРОС
+
+rabota: вакансия должна матчить хотя бы одну
 rabota_good_re:
 - 'разработ|developer|программист'
 - 'frontend|фронтенд|backend|бэкенд|fullstack'
