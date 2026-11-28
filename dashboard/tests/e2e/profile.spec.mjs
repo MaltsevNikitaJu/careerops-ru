@@ -3,7 +3,7 @@
 // pf-*, aria-label инпутов («<кред> — новое значение», «Запросы
 // <борд>»), role=switch у бордов. Canned-данные —
 // tests/e2e/mock-api.mjs (rabota_x_token задан с маской …9f2a,
-// hirehi_token не задан; hh вкл из engine.yml, rabota/hirehi — дефолт
+// hh вкл из engine.yml; rabota/hirehi — дефолт (вкл)
 // выключен по дефолту; PUT всегда 403 CSRF — canned-кейс).
 import { test, expect } from '@playwright/test'
 
