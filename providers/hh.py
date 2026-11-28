@@ -17,6 +17,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent.parent))
 import requests
 
 from core.job import Job, Salary
+from core.profile_admin import board_queries
 
 RSS_URL = "https://hh.ru/search/vacancy/rss"
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -24,7 +25,10 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 def fetch(entry: dict, ctx: dict | None = None) -> list:
     jobs: list[Job] = []
-    for q in entry.get("queries", ["frontend"]):
+    # Запросы: entry скана (реестр + правка профиля UI) → engine.yml
+    # hh.queries → дефолт реестра PORTALS (4 запроса; прежний fallback
+    # с одиночным запросом больше не нужен — разрешение в profile_admin)
+    for q in board_queries("hh", entry=entry):
         params = {"text": q}
         params.update(entry.get("search_extra", {}))
         r = requests.get(RSS_URL, params=params, headers=UA, timeout=30)

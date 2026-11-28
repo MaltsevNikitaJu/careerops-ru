@@ -2826,6 +2826,274 @@ def t_status_groups():
 check("реестр групп/фильтр группой и кодом/экспорт для фронта",
       t_status_groups)
 
+# Секция T1 (profile-page): ядро страницы профиля — core/profile_admin.py
+# (чтение конфигов с масками, PUT-правки одной ветки yaml с шапкой,
+# журнал data/profile-actions.log), роуты GET+3 PUT в dashboard_api под
+# CSRF-гвардом, конфиг-чтение сканом (boards вкл/выкл, queries едут в
+# провайдер). Фикстуры — tmp-ROOT через подмену bootstrap.ROOT (как
+# секции 26/31), боевые config/ и data/ не трогаем.
+print("=== 44. Профиль: маски/PUT-правки/CSRF/журнал/конфиг скана ===")
+
+
+def t_profile_admin():
+    import io
+    import json
+    import shutil
+    import tempfile
+    import yaml
+    from engine.core import bootstrap as bs
+    from core import dashboard_api as api
+    from core import profile_admin as pa
+    from core import scan
+
+    # --- маски: кред — хвост-4 (короче 8 — глухо), резюме — голова-6 ---
+    assert pa.mask_secret("abcdefghijklmnopq") == "…nopq"
+    assert pa.mask_secret("abcdefgh") == "…efgh"
+    assert pa.mask_secret("short") == "****", "короткий кред раскрыт"
+    assert pa.mask_secret("") == "****"
+    assert pa.mask_secret("  padded-value  ") == "…alue"  # пустые — не в счёт
+    assert pa.mask_resume("q1w2e3" + "r4t5y6u7i8") == "q1w2e3…"
+    assert pa.mask_resume("short") == "****", "короткое резюме раскрыто"
+    assert pa.mask_resume("") == ""
+
+    # --- фикстура tmp-ROOT: личные конфиги + engine.yml с ветками ---
+    d = Path(tempfile.mkdtemp())
+    (d / "config").mkdir()
+    (d / "data").mkdir()
+    tok = "A" * 30  # синтетика конкатенацией: аудит секции 25 не трипгерит
+    (d / "config" / "secrets.yml").write_text(
+        f"rabota_x_token: {tok!r}\n", encoding="utf-8")
+    (d / "config" / "profile.yml").write_text(yaml.safe_dump({
+        "candidate": {"full_name": "Тест Тестов", "city": "Тестоград",
+                      "hh_resume_front": "a" * 38,
+                      "hh_resume_full": "b" * 38},
+        "compensation": {"minimum": 100},
+        "location": {"remote_only": True},
+        "score_thresholds": {"apply": 4.0},
+        "followup_cadence": {"applied_first": 7},
+    }, allow_unicode=True), encoding="utf-8")
+    (d / "config" / "engine.yml").write_text(yaml.safe_dump({
+        "pacing": {"hh_pause_min": 480},
+        "scam_title_re": ["call.?центр"],
+        "rabota": {"queries": ["rq1", "rq2"], "pages": 2},
+    }, allow_unicode=True), encoding="utf-8")
+    (d / "cv.md").write_text("# cv", encoding="utf-8")
+
+    def ph(**kw):
+        lower = {k.lower(): v for k, v in kw.items()}
+
+        class _H:
+            def get(self, k, dd=""):
+                return lower.get(k.lower(), dd)
+        return _H()
+
+    saved_root = bs.ROOT
+    try:
+        bs.ROOT = d
+        # --- GET: контракт структуры + маски; полные значения НЕ в ответе
+        routes = api.build_routes()
+        assert "/api/profile" in routes, "нет роута /api/profile"
+        prof = routes["/api/profile"]({})
+        assert set(prof) == {"who", "creds", "boards", "queries"}, prof
+        w = prof["who"]
+        assert w["name"] == "Тест Тестов" and w["city"] == "Тестоград"
+        assert w["salary_floor"] == 100 and w["remote_only"] is True
+        assert w["thresholds"] == {"apply": 4.0} \
+            and w["cadence"] == {"applied_first": 7}
+        assert w["resumes"] == {"front_masked": "aaaaaa…",
+                                "full_masked": "bbbbbb…"}, w["resumes"]
+        assert w["cv_exists"] is True
+        creds = {c["key"]: c for c in prof["creds"]}
+        assert creds["rabota_x_token"] == {
+            "key": "rabota_x_token", "label": pa.CRED_LABELS["rabota_x_token"],
+            "masked": "…" + "A" * 4, "set": True}, creds
+        blob = json.dumps(prof, ensure_ascii=False)
+        assert tok not in blob and "a" * 38 not in blob \
+            and "b" * 38 not in blob, "полные значения утекли в GET"
+        # boards: весь реестр PORTALS, все default-вкл; dreamjob вне списка
+        assert [(b["id"], b["enabled"], b["source"])
+                for b in prof["boards"]] == \
+            [(pid, True, "default") for pid in scan.PORTALS]
+        assert "dreamjob" not in {b["id"] for b in prof["boards"]}, \
+            "dreamjob-гейт обойдён списком бортов"
+        # queries: действующие запросы = то же разрешение, что у скана
+        assert prof["queries"]["hh"] == scan.PORTALS["hh"]["queries"]
+        assert prof["queries"]["rabota"] == ["rq1", "rq2"]
+
+        # --- PUT creds: файл обновлён, журнал пишется, ответ — маска ---
+        assert pa.put_cred("rabota_x_token", "C" * 29) == \
+            {"ok": True, "masked": "…" + "C" * 4}
+        sec = yaml.safe_load(
+            (d / "config" / "secrets.yml").read_text(encoding="utf-8"))
+        assert sec == {"rabota_x_token": "C" * 29}, sec
+        # пустое значение = удаление ключа (файл остаётся валидным yaml)
+        assert pa.put_cred("rabota_x_token", "  ") == {"ok": True,
+                                                       "masked": ""}
+        sec = yaml.safe_load(
+            (d / "config" / "secrets.yml").read_text(encoding="utf-8"))
+        assert "rabota_x_token" not in sec, sec
+        # шапка-комментарий управляемости
+        assert "управляется профилем UI" in (
+            d / "config" / "secrets.yml").read_text(encoding="utf-8")
+
+        # --- PUT boards: merge одной ветки, порядок/прочие ветки целы ---
+        assert pa.put_board("hh", False) == {"ok": True}
+        etext = (d / "config" / "engine.yml").read_text(encoding="utf-8")
+        eng = yaml.safe_load(etext)
+        assert eng["boards"] == {"hh": False} \
+            and eng["pacing"] == {"hh_pause_min": 480} \
+            and eng["scam_title_re"] == ["call.?центр"] \
+            and eng["rabota"] == {"queries": ["rq1", "rq2"], "pages": 2}, eng
+        assert list(eng)[0] == "pacing", "порядок ключей не сохранён"
+        assert etext.startswith("# engine.yml — управляется профилем UI"), \
+            "нет шапки-комментария"
+        # реестр скана реально меняется: hh выключен, прочие идут
+        assert pa.board_enabled("hh", eng) is False \
+            and pa.board_enabled("rabota", eng) is True
+        assert scan.portal_entry("hh", eng) is None
+        entry = scan.portal_entry("rabota", eng)
+        assert entry == {"queries": ["rq1", "rq2"], "pages": 2}, entry
+        # dreamjob-гейт прежний: вне PORTALS конфигом не включается
+        assert scan.portal_entry("dreamjob", {"boards": {"dreamjob": True}}) \
+            is None
+        # boards-вид отражает переключение
+        prof2 = routes["/api/profile"]({})
+        bh = {b["id"]: b for b in prof2["boards"]}
+        assert bh["hh"] == {"id": "hh", "label": bh["hh"]["label"],
+                            "enabled": False, "source": "engine.yml"}
+
+        # --- PUT queries: едут и в конфиг, и в провайдера ---
+        assert pa.put_queries("hh", [" q1 ", "", "q2"]) == {"ok": True}
+        eng = yaml.safe_load(
+            (d / "config" / "engine.yml").read_text(encoding="utf-8"))
+        assert eng["hh"] == {"queries": ["q1", "q2"]}, eng["hh"]
+        assert pa.board_queries("hh", entry={"queries": ["e1"]}) == ["e1"]
+        assert pa.board_queries("hh", engine=eng) == ["q1", "q2"]
+        assert pa.board_queries("rabota", engine=eng) == ["rq1", "rq2"]
+        assert pa.board_queries("hh", engine={}) == \
+            scan.PORTALS["hh"]["queries"], \
+            "дефолт hh — прежние 4 запроса реестра"
+
+        # --- журнал: append-only TSV ts/action/key-detail ---
+        lines = (d / "data" / "profile-actions.log").read_text(
+            encoding="utf-8").strip().splitlines()
+        assert [l.split("\t")[1] for l in lines] == [
+            "put_cred", "put_cred", "put_board", "put_queries"], lines
+        assert lines[0].split("\t")[2] == "rabota_x_token set"
+        assert lines[1].split("\t")[2] == "rabota_x_token removed"
+        assert lines[2].split("\t")[2] == "hh off"
+        for l in lines:
+            parts = l.split("\t")
+            assert len(parts) == 3 and len(parts[0]) == 19, l  # ISO-ts
+
+        # --- валидация: неизвестные ключи/борды/борды-запросов → 400 ---
+        for fn, args in ((pa.put_cred, ("hh_cookie", "x" * 30)),
+                         (pa.put_board, ("dreamjob", True)),
+                         (pa.put_board, ("hh", "yes")),
+                         (pa.put_queries, ("habr", ["x"])),
+                         (pa.put_queries, ("hh", [])),
+                         (pa.put_queries, ("hh", ["x" * 201]))):
+            try:
+                fn(*args)
+                return f"пропущена невалидная правка: {args}"
+            except ValueError:
+                pass
+
+        # --- проводной уровень: do_PUT + CSRF-гвард на всех роутах ---
+        h = api.Handler.__new__(api.Handler)
+        got = []
+        h._send = lambda code, obj: got.append((code, obj))
+
+        def wire(path, raw, **hdr):
+            h.path = path
+            h.headers = ph(**{"Content-Length": str(len(raw)), **hdr})
+            h.rfile = io.BytesIO(raw)
+            h.do_PUT()
+            return got[-1]
+
+        body = json.dumps({"id": "hh", "enabled": True}).encode("utf-8")
+        for p in api.PUT_ROUTES:  # кросс-сайт → 403 ДО чтения тела
+            h.path = p
+            h.headers = ph(**{"Sec-Fetch-Site": "cross-site"})
+            h.rfile = None
+            h.do_PUT()
+            assert got[-1][0] == 403 and "CSRF" in got[-1][1]["error"], \
+                (p, got[-1])
+        h.path = "/api/profile/creds"
+        h.headers = ph(Origin="http://evil.example")
+        h.rfile = None
+        h.do_PUT()
+        assert got[-1][0] == 403, "чужой Origin прошёл в PUT"
+        # неизвестный роут PUT → 404; кривой JSON → 400
+        assert wire("/api/profile/nope", b"{}", **{
+            "Sec-Fetch-Site": "same-origin"})[0] == 404
+        assert wire("/api/profile/creds", b"{oops", **{
+            "Sec-Fetch-Site": "same-origin"})[0] == 400
+        # неизвестный ключ по проводу → 400 (не 500)
+        c = wire("/api/profile/creds", json.dumps(
+            {"key": "hh_cookie", "value": "x" * 30}).encode("utf-8"))
+        assert c[0] == 400 and "неизвестный ключ" in c[1]["error"], c
+        # честный PUT: 200, файл tmp-ROOT обновлён, журнал вырос
+        assert wire("/api/profile/creds", json.dumps(
+            {"key": "rabota_x_token", "value": "E" * 31}).encode("utf-8")
+        ) == (200, {"ok": True, "masked": "…" + "E" * 4})
+        assert wire("/api/profile/boards", body) == (200, {"ok": True})
+        assert wire("/api/profile/queries", json.dumps(
+            {"board": "hh", "queries": ["vue"]}).encode("utf-8")) == \
+            (200, {"ok": True})
+        sec = yaml.safe_load(
+            (d / "config" / "secrets.yml").read_text(encoding="utf-8"))
+        assert sec == {"rabota_x_token": "E" * 31}, sec
+        lines2 = (d / "data" / "profile-actions.log").read_text(
+            encoding="utf-8").strip().splitlines()
+        assert len(lines2) == len(lines) + 3, "журнал не дополнился"
+        # CLI-PUT без заголовков — разрешён (как fetch_jd для curl/тестов)
+        assert wire("/api/profile/boards", body) == (200, {"ok": True})
+
+        # --- чистый клон: пустой ROOT — GET с дефолтами, не падает ---
+        d2 = Path(tempfile.mkdtemp())
+        bs.ROOT = d2
+        clean = pa.read_profile()
+        cw = clean["who"]
+        assert cw["name"] == "" and cw["city"] == "" \
+            and cw["cv_exists"] is False and cw["salary_floor"] is None
+        assert cw["resumes"] == {"front_masked": "", "full_masked": ""}
+        cc = {c["key"]: c for c in clean["creds"]}
+        assert cc["rabota_x_token"]["set"] is False \
+            and cc["rabota_x_token"]["masked"] == ""
+        assert all(b["enabled"] and b["source"] == "default"
+                   for b in clean["boards"])
+        assert clean["queries"]["hh"] == scan.PORTALS["hh"]["queries"]
+        assert clean["queries"]["rabota"] == \
+            scan.PORTALS["rabota"]["queries"]
+        shutil.rmtree(d2, ignore_errors=True)
+
+        # --- код-гарды: маски/реестр/провайдер без хардкода и утечек ---
+        src_pa = (BASE / "core" / "profile_admin.py").read_text(
+            encoding="utf-8")
+        assert not audit_text("core/profile_admin.py", src_pa), \
+            "личное в profile_admin.py"
+        assert not re.search(r"[A-Za-z]:[/\\]", src_pa), "путь с диском"
+        src_api = (BASE / "core" / "dashboard_api.py").read_text(
+            encoding="utf-8")
+        dput = src_api[src_api.index("def do_PUT"):src_api.index(
+            "def _send")]
+        assert "_same_site()" in dput, "PUT без CSRF-гварда"
+        src_scan = (BASE / "core" / "scan.py").read_text(encoding="utf-8")
+        assert "entry = portal_entry(pid, engine)" in src_scan, \
+            "скан не читает конфиг бортов"
+        src_hh = (BASE / "providers" / "hh.py").read_text(encoding="utf-8")
+        assert "board_queries" in src_hh and '["frontend"]' not in src_hh, \
+            "hh не резолвит запросы через конфиг"
+    finally:
+        bs.ROOT = saved_root
+        shutil.rmtree(d, ignore_errors=True)
+    return True
+
+
+check("маски/merge-yaml/журнал/CSRF-гвард PUT/борды+запросы скана",
+      t_profile_admin)
+
 print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")

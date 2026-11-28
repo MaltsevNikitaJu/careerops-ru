@@ -33,6 +33,14 @@ Python-процессом).
   /api/job/<key>   — карточка целиком: все поля + jd_text + report +
                      timeline; ?fetch_jd=1 при отсутствии JD тянет его
                      SSR-швом evaluate.fetch_jd_to_archive в jds/
+  /api/profile     — страница профиля: who (profile.yml, резюме масками),
+                     creds (маски, полные значения НЕ отдаются), boards
+                     (реестр скана + engine.yml), queries (hh/rabota)
+  PUT /api/profile/creds|boards|queries — правка конфигов через
+                     core/profile_admin.py (secrets.yml/engine.yml —
+                     merge одной ветки, журнал data/profile-actions.log);
+                     ВСЕ PUT — под CSRF-гвардом _same_site (как fetch_jd),
+                     не-сайт-источник → 403, неизвестный ключ/борд → 400
 
 Запуск: python core/dashboard_api.py [порт]
 """
@@ -55,6 +63,7 @@ BASE = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE))
 
 from core import evaluate
+from core import profile_admin
 from core import reindex
 from core import tracker
 from core.stats import funnel, velocity
@@ -484,8 +493,50 @@ def job_detail(job_key: str, q: dict, db_path: Path | None = None,
     return job
 
 
+def put_profile_creds(body: dict) -> dict:
+    """PUT /api/profile/creds {key, value} → {ok, masked}.
+
+    Полное значение проходит только память запроса → secrets.yml;
+    в ответе — маска нового значения. Пустое value = удалить ключ.
+    """
+    key, value = body.get("key"), body.get("value")
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("creds: key — непустая строка")
+    if not isinstance(value, str):
+        raise ValueError("creds: value — строка (пустая = удалить ключ)")
+    return profile_admin.put_cred(key.strip(), value)
+
+
+def put_profile_boards(body: dict) -> dict:
+    """PUT /api/profile/boards {id, enabled} → {ok}."""
+    pid, enabled = body.get("id"), body.get("enabled")
+    if not isinstance(pid, str) or not pid.strip():
+        raise ValueError("boards: id — непустая строка")
+    if not isinstance(enabled, bool):
+        raise ValueError("boards: enabled — bool (true/false)")
+    return profile_admin.put_board(pid.strip(), enabled)
+
+
+def put_profile_queries(body: dict) -> dict:
+    """PUT /api/profile/queries {board, queries: [str]} → {ok}."""
+    board, queries = body.get("board"), body.get("queries")
+    if not isinstance(board, str) or not board.strip():
+        raise ValueError("queries: board — непустая строка")
+    if not isinstance(queries, list):
+        raise ValueError("queries: список строк (строка = запрос)")
+    return profile_admin.put_queries(board.strip(), queries)
+
+
+PUT_ROUTES = {
+    "/api/profile/creds": put_profile_creds,
+    "/api/profile/boards": put_profile_boards,
+    "/api/profile/queries": put_profile_queries,
+}
+
+
 def build_routes() -> dict:
     return {
+        "/api/profile": lambda q: profile_admin.read_profile(),
         "/api/jobs": lambda q: jobs_list(q),
         "/api/status-groups": lambda q: {"groups": STATUS_GROUPS},
         "/api/overview": lambda q: {
@@ -551,6 +602,34 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(code, payload)
         except Exception as e:  # дашборд не должен падать молча
+            self._send(500, {"error": str(e)[:200]})
+
+    def do_PUT(self):
+        """Правки профиля (creds/boards/queries) — меняют конфиги на диске,
+        поэтому ВСЕ PUT под CSRF-гвардом _same_site (как fetch_jd):
+        кросс-сайтовая стрелка чужого сайта → 403 до чтения тела."""
+        path = urlsplit(self.path).path.rstrip("/") or "/"
+        fn = PUT_ROUTES.get(path)
+        if fn is None:
+            self._send(404, {"error": f"нет роута {path}"})
+            return
+        if not self._same_site():
+            self._send(403, {"error": "CSRF-гвард: кросс-сайтовый "
+                                      "запрос отклонён"})
+            return
+        try:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+            if not isinstance(body, dict):
+                raise ValueError("тело запроса — JSON-объект")
+            self._send(200, fn(body))
+        except ValueError as e:  # валидация/JSON → 400 (неизвестный ключ
+            self._send(400, {"error": str(e)[:200]})  # и борд — здесь же)
+        except Exception as e:  # прочее (диск/права) — не молча
             self._send(500, {"error": str(e)[:200]})
 
     def _send(self, code, obj):

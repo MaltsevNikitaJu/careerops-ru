@@ -19,6 +19,7 @@ sys.path.insert(0, str(BASE))
 import providers
 from core import fingerprint as fp
 from core.job import Job
+from core.profile_admin import board_enabled, load_engine, queries_override
 from core.store import Pipeline, ScanHistory
 
 # ---- записи источников (portals.yml-аналог; вынесем в yaml на росте) ----
@@ -39,6 +40,23 @@ PORTALS = {
     # dreamjob: механика готова, но без фильтров выдача нерелевантная —
     # включить после подбора параметров поиска (см. providers/dreamjob.py)
 }
+
+
+def portal_entry(pid: str, engine: dict | None = None) -> dict | None:
+    """entry провайдера pid: реестр PORTALS + правки engine.yml (профиль UI).
+
+    boards.{pid}: false → None — борд выключен из скана (default True);
+    {pid}.queries непустым списком перекрывает дефолт реестра (запросы
+    из страницы профиля едут в провайдер тем же entry). Вне PORTALS →
+    None: dreamjob-гейт прежний — конфигом борд вне реестра не включить.
+    """
+    if pid not in PORTALS or not board_enabled(pid, engine or {}):
+        return None
+    entry = dict(PORTALS[pid])
+    q = queries_override(pid, engine or {})
+    if q is not None:
+        entry["queries"] = q
+    return entry
 
 
 def load_blacklist_masks() -> list:
@@ -65,10 +83,14 @@ def main(dry: bool = False) -> int:
 
     stats = {"added": 0, "skipped_blacklist": 0, "skipped_dup": 0,
              "skipped_fingerprint": 0}
+    engine = load_engine()  # boards вкл/выкл + queries из профиля UI
     for pid, mod in provs.items():
         if pid not in PORTALS:  # гейт: бегают только включённые источники
             continue
-        entry = PORTALS[pid]
+        entry = portal_entry(pid, engine)
+        if entry is None:  # выключен бордом engine.yml boards.{pid}
+            print(f"— {pid}: выключен (engine.yml boards.{pid})")
+            continue
         try:
             jobs: list[Job] = mod.fetch(entry)
         except Exception as e:
