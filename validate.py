@@ -771,6 +771,75 @@ def t_dashboard_routes():
 check("API: 7 роутов, overview сводится", t_dashboard_routes)
 
 
+def t_scan_uniq_counts():
+    # Аудит B2/C-5 (fix-2811): счётчики ингеста — по УНИКАЛЬНЫМ URL
+    # (дубли прогонов в scan-history/pipeline — наследие B1 — не разносят
+    # KPI), чистый клон без data/ — нули и пустые словари, а не
+    # FileNotFoundError → 500 на /api/overview. Боевые данные не трогаем:
+    # фикстура во tmp-ROOT через подмену api.BASE.
+    import shutil
+    import tempfile
+    from core import dashboard_api as api
+
+    d = Path(tempfile.mkdtemp())
+    (d / "data").mkdir()
+    (d / "data" / "scan-history.tsv").write_text(
+        "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\n"
+        "https://hh.ru/vacancy/1\t2026-11-27\thh\tT1\tC1\tadded\n"
+        "https://hh.ru/vacancy/1\t2026-11-27\thh\tT1\tC1\tadded\n"
+        "https://hirehi.ru/vacancy/9\t2026-11-27\thirehi\tT9\tC9\tadded\n"
+        "https://hirehi.ru/vacancy/9\t2026-11-28\thirehi\tT9\tC9\t"
+        "skipped_title\n", encoding="utf-8")
+    (d / "data" / "pipeline.md").write_text(
+        "# Инбокс вакансий\n\n## Pending\n\n"
+        "- [ ] https://hh.ru/vacancy/1 | C1 | T1 | - | - |\n"
+        "- [ ] https://hh.ru/vacancy/1 | C1 | T1 | - | - |\n"
+        "- [ ] https://hirehi.ru/vacancy/9 | C9 | T9 | - | - |\n"
+        "\n## Processed\n\n"
+        "- [x] https://rabota.ru/vacancy/5 | C5 | T5 | - | - |\n"
+        "- [x] https://rabota.ru/vacancy/5 | C5 | T5 | - | - |\n",
+        encoding="utf-8")
+    orig = api.BASE
+
+    def _no_apps():  # чистый клон: трекера нет — как tracker._load_rows
+        raise FileNotFoundError("нет applications.md")
+
+    orig_funnel = api.funnel
+    try:
+        api.BASE = d
+        sc = api.scan_stats()
+        assert sc["total"] == 2, f"4 строки — 2 uniq URL: {sc['total']}"
+        assert sc["portals"]["hh"] == {"total": 1, "added": 1}, \
+            sc["portals"]["hh"]
+        assert sc["portals"]["hirehi"] == \
+            {"total": 1, "added": 1, "skipped_title": 1}, \
+            sc["portals"]["hirehi"]
+        assert sc["statuses"] == {"added": 3, "skipped_title": 1}, \
+            "статусы — построчно (наблюдения skipped_*)"
+        assert api.pipeline_counts() == {"pending": 2, "processed": 1}, \
+            "дубли строк Pending/Processed не уникализированы"
+        # чистый клон: data/ нет — нули, не FileNotFoundError (C-5);
+        # /api/overview не падает: funnel под _or_empty
+        api.BASE = d / "empty"
+        api.funnel = _no_apps
+        assert api.pipeline_counts() == {"pending": 0, "processed": 0}
+        sc0 = api.scan_stats()
+        assert sc0["total"] == 0 and sc0["portals"] == {} \
+            and sc0["statuses"] == {}, sc0
+        ov = api.build_routes()["/api/overview"]({})
+        assert ov["funnel"] == {} and ov["pipeline"] == \
+            {"pending": 0, "processed": 0} and ov["scan"]["total"] == 0, ov
+    finally:
+        api.BASE = orig
+        api.funnel = orig_funnel
+    shutil.rmtree(d, ignore_errors=True)
+    return True
+
+
+check("uniq-счётчики скана/пайпа + чистый клон без data/",
+      t_scan_uniq_counts)
+
+
 def t_dashboard_app():
     src = (BASE / "dashboard" / "src" / "App.jsx").read_text(encoding="utf-8")
     css = (BASE / "dashboard" / "src" / "theme.css").read_text(encoding="utf-8")
@@ -2466,7 +2535,8 @@ def t_vitrina_api():
     for p in (data, reps, jds):
         p.mkdir()
     # канон: hh:777777 — отчёт+JD+трекер+события; hh:111111 — триаж без JD;
-    # rabota — sha1-ключ; +30 синтетических (страница витрины = 24)
+    # rabota — sha1-ключ; hh:888888 — БЕЗ posted (сорт по first_seen,
+    # аудит B5); +30 синтетических (страница витрины = 24)
     synth = "".join(
         f"- [ ] https://hh.ru/vacancy/3000{i:02d} | Синт{i:02d} | "
         f"Dev {i:02d} | - | - | posted: 2026-11-01\n" for i in range(30))
@@ -2474,6 +2544,7 @@ def t_vitrina_api():
         "# Инбокс вакансий\n\n## Pending\n\n"
         "- [ ] https://hh.ru/vacancy/111111 | - | Junior Frontend | - | - | posted: 2026-11-25\n"
         "- [ ] https://www.rabota.ru/vacancy/5447601 | ООО Бета | PHP-разработчик | - | 100-150 | posted: 2026-11-26\n"
+        "- [ ] https://hh.ru/vacancy/888888 | Дельта | Без публикации | - | - |\n"
         + synth +
         "\n## Processed\n\n"
         "- [x] https://hh.ru/vacancy/777777 | Альфа | Старый титул | - | - |"
@@ -2485,7 +2556,9 @@ def t_vitrina_api():
         "normalized_company\trequisition_id\tlanguage\tlisting_key\t"
         "closes_at\temployment_type\n"
         "https://hh.ru/vacancy/777777\t2026-11-20\thh\tТитул из скана\t"
-        "Альфа\tadded\t\t\t1795123\t100\t\t\t\tru\thh:777777\t\t\n",
+        "Альфа\tadded\t\t\t1795123\t100\t\t\t\tru\thh:777777\t\t\n"
+        "https://hh.ru/vacancy/888888\t2026-11-18\thh\tБез публикации\t"
+        "Дельта\tadded\t\t\t\t100\t\t\t\tru\thh:888888\t\t\n",
         encoding="utf-8")
     (data / "triage-log.tsv").write_text(
         "TRIAGE: MARGINAL | ? | Junior Frontend | 3.4/5 | джун против порога"
@@ -2533,18 +2606,23 @@ def t_vitrina_api():
            "reports": reps, "jds": jds}
     db = d / "index.db"
     st = rx.rebuild(db, src)
-    assert st["jobs"] == 33 and st["jd_texts"] == 2 and st["events"] == 2 \
+    assert st["jobs"] == 34 and st["jd_texts"] == 2 and st["events"] == 2 \
         and st["reports"] == 1, st
 
     # --- /api/jobs: total, страница 24, дефолтный сорт по дате ---
     r = api.jobs_list({}, db, reps)
-    assert r["total"] == 33 and len(r["items"]) == 24, (r["total"],
+    assert r["total"] == 34 and len(r["items"]) == 24, (r["total"],
                                                         len(r["items"]))
     rb_key = hashlib.sha1(
         b"https://www.rabota.ru/vacancy/5447601").hexdigest()[:16]
     assert [i["job_key"] for i in r["items"][:3]] == \
         [rb_key, "hh:111111", "hh:777777"], [i["job_key"] for i in
                                              r["items"][:3]]
+    # B5: без posted свежесть = first_seen (11-18 > 11-01 синтетики,
+    # но < 11-19 обработанной) — не дно витрины в порядке sha1-ключей
+    assert r["items"][3]["job_key"] == "hh:888888" \
+        and r["items"][3]["posted"] == "" \
+        and r["items"][3]["first_seen"] == "2026-11-18", r["items"][3]
     alpha = next(i for i in r["items"] if i["job_key"] == "hh:777777")
     assert alpha == {"job_key": "hh:777777",
                      "url": "https://hh.ru/vacancy/777777",
@@ -2559,25 +2637,25 @@ def t_vitrina_api():
     assert jun["has_jd"] is True and jun["has_report"] is False \
         and jun["score"] == 3.4, jun  # JD из несвязанного архива — сканом
     r2 = api.jobs_list({"page": ["2"]}, db, reps)
-    assert r2["total"] == 33 and len(r2["items"]) == 9 \
+    assert r2["total"] == 34 and len(r2["items"]) == 10 \
         and r2["items"][0]["posted"] == "2026-11-01", len(r2["items"])
     assert api.jobs_list({"page": ["0"]}, db, reps)["items"] == r["items"], \
         "page=0 не вернулся к первой странице"
     big = api.jobs_list({"page": [str(10 ** 18)]}, db, reps)  # OFFSET > 2^63
-    assert big["total"] == 33 and big["items"] == [], \
+    assert big["total"] == 34 and big["items"] == [], \
         "дикий page не клампится (OverflowError → 500)"
 
     # --- фильтры: равенства, скор-полоса, мусор игнорируется ---
-    assert api.jobs_list({"portal": ["hh"]}, db, reps)["total"] == 32
+    assert api.jobs_list({"portal": ["hh"]}, db, reps)["total"] == 33
     assert api.jobs_list({"status": ["pending"]}, db, reps)["total"] == 32
     assert api.jobs_list({"status": ["responded"]}, db, reps)["total"] == 1
     sm = api.jobs_list({"score_min": ["4"]}, db, reps)
     assert sm["total"] == 1 and sm["items"][0]["job_key"] == "hh:777777", sm
     assert api.jobs_list({"score_min": ["abc"], "foo": ["bar"]},
-                         db, reps)["total"] == 33, "мусор не игнорируется"
-    assert api.jobs_list({"score_min": ["nan"]}, db, reps)["total"] == 33, \
+                         db, reps)["total"] == 34, "мусор не игнорируется"
+    assert api.jobs_list({"score_min": ["nan"]}, db, reps)["total"] == 34, \
         "nan отсекает всё (байнд NULL)"
-    assert api.jobs_list({"score_min": ["inf"]}, db, reps)["total"] == 33, \
+    assert api.jobs_list({"score_min": ["inf"]}, db, reps)["total"] == 34, \
         "inf не отфильтрован как мусор"
     sc = api.jobs_list({"sort": ["score"]}, db, reps)
     assert sc["items"][0]["job_key"] == "hh:777777" \
@@ -2753,6 +2831,7 @@ print("=== 43. Security: CORS-allowlist + CSRF-гвард fetch_jd ===")
 
 
 def t_api_security():
+    import io
     from core import dashboard_api as api
     # CORS: эхо только известных источников, звёздочки в коде нет
     assert "http://localhost:5180" in api.ALLOWED_ORIGINS
@@ -2784,10 +2863,65 @@ def t_api_security():
                   "Origin": "http://evil.example"})._same_site() is False
     # гвард реально стоит на fetch-ветке роута
     assert "_same_site()" in src and "CSRF-гвард" in src
+
+    # --- C-2: do_OPTIONS — CORS-предзапрос не 501; эхо ACAO только
+    # allowlist-источнику (vite preview 4173 шлёт PUT через предзапрос)
+    sent = []
+    h._send = lambda code, obj: sent.append(("json", code))
+    h.send_response = lambda code, msg=None: sent.append(("status", code))
+    h.send_header = lambda k, v: sent.append((k, v))
+    h.end_headers = lambda: sent.append(("--end--", None))
+    h.path = "/api/profile/creds"
+    hdrs(Origin="http://127.0.0.1:4173",
+         **{"Access-Control-Request-Method": "PUT"})
+    h.do_OPTIONS()
+    kv = dict(x for x in sent if x[0] not in ("json", "status", "--end--"))
+    assert ("status", 204) in sent, sent
+    assert kv.get("Access-Control-Allow-Origin") == \
+        "http://127.0.0.1:4173", kv
+    assert kv.get("Access-Control-Allow-Methods") == "GET, PUT", kv
+    assert kv.get("Access-Control-Allow-Headers") == "Content-Type", kv
+    sent.clear()
+    hdrs(Origin="http://evil.example")
+    h.do_OPTIONS()
+    kv = dict(x for x in sent if x[0] not in ("json", "status", "--end--"))
+    assert ("status", 204) in sent \
+        and "Access-Control-Allow-Origin" not in kv, \
+        f"чужому Origin эхается ACAO: {kv}"
+
+    # --- C-3: Host-гвард (анти DNS-rebinding): Host обязан быть
+    # 127.0.0.1/localhost (порт любой — сервер поднимают и не на 8765);
+    # отсутствует (CLI/HTTP1.0-стаб) — пропускаем: браузер Host шлёт
+    # всегда, гвард цел только против него
+    assert hdrs(Host="127.0.0.1:8765")._host_ok() is True
+    assert hdrs(Host="localhost")._host_ok() is True
+    assert hdrs(Host="127.0.0.1:8791")._host_ok() is True, \
+        "кастомный порт сервера режется гвардом"
+    assert hdrs(Host="evil.example")._host_ok() is False, "ребайнд-Host прошёл"
+    assert hdrs(Host="sub.evil.example:8765")._host_ok() is False
+    assert hdrs()._host_ok() is True, "CLI без Host должен уметь"
+    # гвард стоит первым рубежом в do_GET/do_PUT: чужой Host → 403 до
+    # роутов/тела; локальный — не мешает (мимо роута → 404, не 403)
+    sent.clear()
+    h.path = "/api/overview"
+    hdrs(Host="evil.example")
+    h.do_GET()
+    assert sent[-1] == ("json", 403), f"чужой Host прошёл в GET: {sent[-1]}"
+    h.path = "/api/profile/boards"
+    h.rfile = io.BytesIO(b"{}")
+    hdrs(Host="evil.example", **{"Content-Length": "2"})
+    h.do_PUT()
+    assert sent[-1] == ("json", 403), f"чужой Host прошёл в PUT: {sent[-1]}"
+    h.path = "/api/profile/nope"
+    hdrs(Host="localhost:8765", **{"Content-Length": "2"})
+    h.do_PUT()
+    assert sent[-1] == ("json", 404), f"локальный Host режется: {sent[-1]}"
+    assert "def do_OPTIONS" in src and "_host_ok()" in src, \
+        "нет OPTIONS/Host-гварда в обработчике"
     return True
 
 
-check("CORS-allowlist/_same_site/гвард на fetch-ветке", t_api_security)
+check("CORS-allowlist/_same_site/OPTIONS/Host-гвард", t_api_security)
 
 # Секция Task 1 (human-ui): группы статусов в /api/jobs — реестр
 # STATUS_GROUPS (константа API-модуля; каждый код боевой базы и все

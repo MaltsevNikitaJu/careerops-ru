@@ -127,30 +127,56 @@ def _ensure_index() -> str | None:
 
 
 def pipeline_counts() -> dict:
-    txt = (BASE / "data" / "pipeline.md").read_text(encoding="utf-8")
-    pend = len(re.findall(r"^- \[ \]", txt, re.M))
-    done = len(re.findall(r"^- \[x\]", txt, re.M))
-    return {"pending": pend, "processed": done}
+    f = BASE / "data" / "pipeline.md"
+    if not f.exists():  # чистый клон: data/ вне git (аудит C-5) — нули
+        return {"pending": 0, "processed": 0}
+    txt = f.read_text(encoding="utf-8")
+    # uniq по URL-токену строки (аудит B2): дубли прогонов (наследие
+    # B1 до чистки канона) не разносят счётчик
+    pend = {m.group(1) for m in re.finditer(r"^- \[ \] (\S+)", txt, re.M)}
+    done = {m.group(1) for m in re.finditer(r"^- \[x\] (\S+)", txt, re.M)}
+    return {"pending": len(pend), "processed": len(done)}
 
 
 def scan_stats() -> dict:
+    """Счётчики ингеста. total/by_portal — по УНИКАЛЬНЫМ URL (аудит B2):
+    дубли прогонов в scan-history — строка ≠ вакансия; per-статус внутри
+    портала — тоже uniq (URL, хоть раз побывавший в статусе). statuses —
+    построчно: наблюдения skipped_* легитимно множатся от прогона к
+    прогону, uniq их смазал бы."""
     hist = ScanHistory(BASE / "data" / "scan-history.tsv")
-    by_portal = {}
+    urls = set()
+    by_portal = {}  # портал → {ключ: set(url)}: "total" + статусы
     by_day = Counter()
     statuses = Counter()
     for r in hist.rows:
+        u = r.get("url") or ""
         p = r.get("portal") or "?"
-        by_portal.setdefault(p, Counter())
-        by_portal[p]["total"] += 1
-        by_portal[p][r.get("status") or "added"] += 1
-        statuses[r.get("status") or "added"] += 1
+        st = r.get("status") or "added"
+        if u:
+            urls.add(u)
+            bp = by_portal.setdefault(p, {"total": set()})
+            bp["total"].add(u)
+            bp.setdefault(st, set()).add(u)
+        statuses[st] += 1
         d = (r.get("first_seen") or "")[:10]
         if d:
             by_day[d] += 1
-    portals = {p: dict(c) for p, c in by_portal.items()}
+    portals = {p: {k: len(s) for k, s in c.items()}
+               for p, c in by_portal.items()}
     days = [{"date": d, "count": n} for d, n in sorted(by_day.items())]
-    return {"total": len(hist.rows), "portals": portals,
+    return {"total": len(urls), "portals": portals,
             "statuses": dict(statuses), "by_day": days}
+
+
+def _or_empty(fn):
+    """Чистый клон (data/ вне git): отсутствующий канон — пустой
+    результат, не 500 (аудит C-5; паттерн ledger_tail: у funnel под
+    собой tracker._load_rows без exists-чека)."""
+    try:
+        return fn()
+    except FileNotFoundError:
+        return {}
 
 
 def report_summaries() -> list:
@@ -397,8 +423,12 @@ def jobs_list(q: dict, db_path: Path | None = None,
     except ValueError:
         page = 1
     sort = _one(q, "sort")
-    order = ("score DESC, posted DESC, job_key" if sort == "score"
-             else "posted DESC, job_key")
+    # свежесть = posted, при пустом posted — first_seen (аудит B5: ~44%
+    # вакансий без даты публикации иначе тонут в конце витрины в
+    # случайном порядке sha1-ключей)
+    fresh = "COALESCE(NULLIF(posted, ''), first_seen) DESC"
+    order = (f"score DESC, {fresh}, job_key" if sort == "score"
+             else f"{fresh}, job_key")
     con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
     try:
         fts_on = False
@@ -540,7 +570,7 @@ def build_routes() -> dict:
         "/api/jobs": lambda q: jobs_list(q),
         "/api/status-groups": lambda q: {"groups": STATUS_GROUPS},
         "/api/overview": lambda q: {
-            "funnel": funnel(), "velocity": velocity(),
+            "funnel": _or_empty(funnel), "velocity": _or_empty(velocity),
             "pipeline": pipeline_counts(), "scan": {
                 "total": scan_stats()["total"],
                 "statuses": scan_stats()["statuses"]},
@@ -567,6 +597,10 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.rstrip("/") or "/"
         q = parse_qs(u.query)
         try:
+            if not self._host_ok():  # DNS-rebinding: режем до любых роутов
+                self._send(403, {"error": "Host не 127.0.0.1/localhost —"
+                                         " запрос отклонён"})
+                return
             fn = self.routes.get(path)
             if fn:
                 warn = _ensure_index()  # ленивая свежесть перед /api/*
@@ -607,7 +641,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         """Правки профиля (creds/boards/queries) — меняют конфиги на диске,
         поэтому ВСЕ PUT под CSRF-гвардом _same_site (как fetch_jd):
-        кросс-сайтовая стрелка чужого сайта → 403 до чтения тела."""
+        кросс-сайтовая стрелка чужого сайта → 403 до чтения тела.
+        Host-гвард _host_ok — тот же первый рубеж, что в GET."""
+        if not self._host_ok():
+            self._send(403, {"error": "Host не 127.0.0.1/localhost —"
+                                      " запрос отклонён"})
+            return
         path = urlsplit(self.path).path.rstrip("/") or "/"
         fn = PUT_ROUTES.get(path)
         if fn is None:
@@ -631,6 +670,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": str(e)[:200]})  # и борд — здесь же)
         except Exception as e:  # прочее (диск/права) — не молча
             self._send(500, {"error": str(e)[:200]})
+
+    def do_OPTIONS(self):
+        """CORS-предзапрос (аудит C-2): allowlist-источнику — эхо ACAO +
+        разрешённые методы/заголовки (браузер иначе не пустит PUT из
+        vite preview); чужому Origin — 204 БЕЗ ACAO: сам ответ безвреден,
+        а последующий кросс-сайтовый запрос браузер не пропустит."""
+        origin = self.headers.get("Origin", "")
+        self.send_response(204)
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, PUT")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _send(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False,
@@ -673,6 +727,21 @@ class Handler(BaseHTTPRequestHandler):
             return False
         origin = (hs.get("Origin") or "").strip()
         return not origin or origin in ALLOWED_ORIGINS
+
+    def _host_ok(self) -> bool:
+        """Host-гвард (анти DNS-rebinding, аудит C-3): страница атакующего
+        с A-записью на 127.0.0.1 приходит с Host её домена — пропускаем
+        только 127.0.0.1/localhost (порт любой: сервер можно поднять и не
+        на 8765). Отсутствующий Host (HTTP/1.0/CLI-стаб) — пропускаем:
+        ребайндинг живёт только в браузере, а тот Host шлёт всегда."""
+        hs = getattr(self, "headers", None)
+        if hs is None:
+            return True
+        host = (hs.get("Host") or "").strip().lower()
+        if not host:
+            return True
+        hostname = host.rsplit(":", 1)[0]  # [::1]:8765 → не пропустится
+        return hostname in ("127.0.0.1", "localhost")
 
     def log_message(self, fmt, *args):
         pass  # тихий сервер; ошибки — в ответах

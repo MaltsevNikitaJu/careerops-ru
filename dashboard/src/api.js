@@ -1,12 +1,22 @@
-// Данные — только из локального API (core/dashboard_api.py, порт 8765).
-// Через vite-proxy в dev; статика билда ходит туда же напрямую.
+// Данные — только из локального API (core/dashboard_api.py). Всегда
+// same-origin (аудит C-6): dev/preview ходят через vite-прокси на 8765,
+// собранный бандл раздаёт сам API из dashboard/dist — абсолютный адрес
+// не нужен (зашитый ломал UI при кастомном порте сервера).
 import React from 'react'
 
-const BASE = import.meta.env.DEV ? '' : 'http://127.0.0.1:8765'
+const BASE = ''
 
 export async function get(path) {
   const r = await fetch(`${BASE}${path}`)
-  if (!r.ok) throw new Error(`${path}: ${r.status}`)
+  if (!r.ok) {
+    // как в put(): несём статус (e.status) и текст error из тела —
+    // 404 карточки показывает «нет вакансии», а не сырой код
+    let detail = ''
+    try { detail = String((await r.json())?.error || '') } catch { /* тело не JSON */ }
+    const e = new Error(`${path}: ${r.status}${detail ? ` — ${detail}` : ''}`)
+    e.status = r.status
+    throw e
+  }
   return r.json()
 }
 

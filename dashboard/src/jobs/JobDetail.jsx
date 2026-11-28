@@ -48,7 +48,7 @@ export default function JobDetail({ jobKey }) {
     setJdErr(null)
     get(`/api/job/${encodeURIComponent(jobKey)}`)
       .then((d) => { if (live) setData(d) })
-      .catch((e) => { if (live) setErr(String(e)) })
+      .catch((e) => { if (live) setErr(e) })  // Error с e.status (api.get)
     return () => { live = false }
   }, [jobKey])
 
@@ -76,8 +76,15 @@ export default function JobDetail({ jobKey }) {
       </div>
       <div className="jb-d-in">
         {err && (
-          <div className="jb-error"><b>Не загрузилось:</b> {err}<br />
-            Проверь, что поднят <b>python core/dashboard_api.py</b></div>
+          <div className="jb-error">
+            {err.status === 404 ? (
+              <><b>Нет такой вакансии:</b> ключ {jobKey} в индексе не
+                найден — она могла уйти из канона.</>
+            ) : (
+              <><b>Не загрузилось:</b> {String(err)}<br />
+                Проверь, что поднят <b>python core/dashboard_api.py</b></>
+            )}
+          </div>
         )}
         {!data && !err && (
           <div className="jb-empty">Тяну карточку из индекса…</div>
