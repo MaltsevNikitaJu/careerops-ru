@@ -8,6 +8,16 @@ cookie-баннеры «Принять/Согласен/Хорошо/Понят�
 список в data/reply-candidates.json — paste-формат этапа 5, объекты
 {company, role, text, date}; скрины-доказательства → output/screenshots/.
 
+Разведка 28.11 (data/board-intel/hh.md §7): строка откликов /applicant/
+negotiations размечена data-qa (negotiations-item-vacancy/-company/
+-date, статус-тег negotiations-tag, open_chat) → дополнительно к
+текстовой эвристике собираем СТРУКТУРИРОВАННЫЙ список. Файл становится
+{"chats": [...], "negotiations": [...]}: chats — прежний paste-формат
+(легаси-топ-список мигрируется автоматически), negotiations — отдельный
+список {vacancy_title, company, date_text, status_tag_text, status,
+has_chat_link}, статус по тексту тега («Собеседование»→interview,
+«Приглашение»→responded, «Оффер»→offer, иначе unknown).
+
 Лок-дисциплина (урок 06.11: второй chromium на persistent-профиле убивает
 сессию): перед браузером берём на profiles/browser-profile-hh ДВА лока —
 «wave» и «chat». Живой .lock-wave → «профиль занят волной» и exit 9 БЕЗ
@@ -50,6 +60,84 @@ def _is_date_line(s: str) -> bool:
     return any(p.match(s) for p in _DATE_PATTERNS)
 
 
+# Разведка 28.11 (§7, дамп _hh_negotiations_dump.json): в строке отклика
+# есть data-qa negotiations-item-vacancy/-company/-date и open_chat;
+# статус-тег размечен словами «negotiations-tag negotiations-item-<статус>»
+# (класс или составной data-qa — покрываем оба через ~= и класс-селектор).
+# Табы-фильтры wrapper-tab_filter_{all,invitation,interview,hired,awaiting}
+# — канонические группы hh; мы читаем вкладку «все» по умолчанию.
+JS_NEGOTIATIONS_ROWS = """() => {
+    const txt = e => (e && (e.innerText || '')).trim();
+    const rowOf = v => {
+        let el = v;
+        while (el && el !== document.body) {
+            if (el.querySelector('[data-qa="negotiations-item-company"]'))
+                return el;
+            el = el.parentElement;
+        }
+        return document.body;
+    };
+    return [...document.querySelectorAll(
+        '[data-qa="negotiations-item-vacancy"]')].map(v => {
+        const row = rowOf(v);
+        const tag = row.querySelector(
+            '.negotiations-tag, [data-qa~="negotiations-tag"]');
+        return {
+            vacancy_title: txt(v),
+            company: txt(row.querySelector(
+                '[data-qa="negotiations-item-company"]')),
+            date_text: txt(row.querySelector(
+                '[data-qa="negotiations-item-date"]')),
+            status_tag_text: txt(tag),
+            has_chat_link: !!row.querySelector('[data-qa~="open_chat"]')
+        };
+    });
+}"""
+
+# Статус-тег → наш статус (по тексту; разведка: «Собеседование» и др.)
+STATUS_BY_TAG = (
+    ("собеседование", "interview"),
+    ("приглашение", "responded"),
+    ("оффер", "offer"),
+    ("офер", "offer"),
+)
+
+
+def _map_status(tag_text: str) -> str:
+    """Текст статус-тега → статус трекера (fallback=unknown)."""
+    t = re.sub(r"\s+", " ", (tag_text or "")).strip().lower()
+    for name, st in STATUS_BY_TAG:
+        if name in t:
+            return st
+    return "unknown"
+
+
+def _norm_negotiation(r: dict) -> dict:
+    """Сырая строка из зонда → объект списка negotiations."""
+    return {
+        "vacancy_title": (r.get("vacancy_title") or "").strip(),
+        "company": (r.get("company") or "").strip(),
+        "date_text": (r.get("date_text") or "").strip(),
+        "status_tag_text": (r.get("status_tag_text") or "").strip(),
+        "status": _map_status(r.get("status_tag_text") or ""),
+        "has_chat_link": bool(r.get("has_chat_link")),
+    }
+
+
+def _dedupe_negotiations(rows: list) -> list:
+    """Ключ (вакансия, компания): первое вхождение (страницы не повторяются,
+    но порядок обхода — от свежих)."""
+    seen, out = set(), []
+    for r in rows:
+        n = _norm_negotiation(r)
+        key = (n["vacancy_title"], n["company"])
+        if key in seen or not key[0]:
+            continue
+        seen.add(key)
+        out.append(n)
+    return out
+
+
 def _parse_chats(text: str) -> list:
     """Текст списка (negotiations/чаты) → [{company, role, text, date}].
 
@@ -80,26 +168,76 @@ def _parse_chats(text: str) -> list:
     return out
 
 
-def append_candidates(items: list, path: Path = None) -> int:
-    """ДОПИСЫВАТЬ в reply-candidates.json (существующий список не трогаем)."""
+def append_candidates(items: list, negotiations: list = None,
+                      path: Path = None) -> int:
+    """ДОПИСЫВАТЬ в reply-candidates.json (существующее не трогаем).
+
+    Формат файла {"chats": [...], "negotiations": [...]}: chats — прежний
+    paste-формат этапа 5 (топ-список легаси-файла мигрируется в chats);
+    negotiations — отдельный список, при повторном сборе статус/дата
+    существующей строки (ключ вакансия+компания) обновляются на месте,
+    а не дублируются.
+    """
     p = path or CANDIDATES
-    data = []
+    data = {}
     if p.exists():
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except ValueError:
-            data = []
-    if not isinstance(data, list):
-        data = []
-    data.extend(items)
+            data = {}
+    if isinstance(data, list):  # легаси-формат до разведки 28.11
+        data = {"chats": data}
+    if not isinstance(data, dict):
+        data = {}
+    chats = data.get("chats")
+    if not isinstance(chats, list):
+        chats = []
+    chats.extend(items)
+    negs = data.get("negotiations")
+    if not isinstance(negs, list):
+        negs = []
+    by_key = {(n.get("vacancy_title"), n.get("company")): n for n in negs}
+    for n in negotiations or []:
+        key = (n.get("vacancy_title"), n.get("company"))
+        if key in by_key:
+            by_key[key].update(n)  # статус/дата/чат-линк освежаем
+        else:
+            by_key[key] = n
+            negs.append(n)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+    p.write_text(json.dumps({"chats": chats, "negotiations": negs},
+                            ensure_ascii=False, indent=1) + "\n",
                  encoding="utf-8")
     return len(items)
 
 
-def _read_negotiations(page) -> str:
-    """Порт check_negotiations: список откликов — только текст и скрин."""
+NEG_PAGES = 10  # разведка §5: 20 строк/стр; 121 отклик в зонде ≈ 7 стр
+
+
+def _collect_negotiation_rows(page) -> list:
+    """Структурированные строки откликов по data-qa (разведка §7),
+    с пагинацией ?page=N. Пустой результат = селекторы сменились,
+    текстовая эвристика _parse_chats остаётся фолбэком."""
+    rows = []
+    for page_n in range(NEG_PAGES):
+        try:
+            got = page.evaluate(JS_NEGOTIATIONS_ROWS) or []
+        except Exception as e:
+            print(f"negotiations: зонд упал (стр.{page_n}): {str(e)[:100]}")
+            break
+        if not got:
+            break
+        rows.extend(got)
+        if len(got) < 20:  # неполная страница = последняя
+            break
+        page.goto(f"https://hh.ru/applicant/negotiations?page={page_n + 1}",
+                  wait_until="domcontentloaded")
+        page.wait_for_timeout(3000)
+    return rows
+
+
+def _read_negotiations(page) -> tuple:
+    """Порт check_negotiations (текст+скрин) + структурированные строки."""
     page.goto("https://hh.ru/applicant/negotiations",
               wait_until="domcontentloaded")
     page.wait_for_timeout(7000)
@@ -109,7 +247,7 @@ def _read_negotiations(page) -> str:
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(SCREENSHOTS / "negotiations_list.png"))
     print("скрин: output/screenshots/negotiations_list.png")
-    return txt
+    return txt, _collect_negotiation_rows(page)
 
 
 def _dismiss_cookies(page) -> None:
@@ -182,7 +320,7 @@ def run(headless: bool = True) -> Path:
                 viewport={"width": 1280, "height": 900}, locale="ru-RU")
             try:
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
-                neg = _read_negotiations(page)
+                neg, neg_rows = _read_negotiations(page)
                 chats = _read_chats(page)
             finally:
                 ctx.close()
@@ -195,8 +333,10 @@ def run(headless: bool = True) -> Path:
         if key not in seen:
             seen.add(key)
             uniq.append(it)
-    append_candidates(uniq)
-    print(f"кандидатов дописано: {len(uniq)} -> {CANDIDATES}")
+    negotiations = _dedupe_negotiations(neg_rows)
+    append_candidates(uniq, negotiations)
+    print(f"кандидатов дописано: {len(uniq)}; "
+          f"negotiations: {len(negotiations)} -> {CANDIDATES}")
     return CANDIDATES
 
 

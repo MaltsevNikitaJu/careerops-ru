@@ -57,12 +57,14 @@ SOURCES: dict[str, Path] = {
     "pipeline.md": BASE / "data" / "pipeline.md",
     "scan-history.tsv": BASE / "data" / "scan-history.tsv",
     "triage-log.tsv": BASE / "data" / "triage-log.tsv",
-    "liveness-checks.tsv": BASE / "data" / "liveness-checks.tsv",
     "applications.md": BASE / "data" / "applications.md",
     "status-log.tsv": BASE / "data" / "status-log.tsv",
     "reports": BASE / "reports",
     "jds": BASE / "jds",
 }
+# liveness-checks.tsv СОЗНАННО не источник (аудит B7): индекс его не
+# читает (_collect), файл потребляет gate_runner напрямую — обновление
+# liveness-лога не должно триггерить пересборку, которая ничего не меняет
 
 JOBS_COLS = ("job_key", "url", "title", "company", "portal", "posted",
              "first_seen", "salary", "status", "score", "decision",
@@ -381,13 +383,27 @@ def _collect(sources: dict[str, Path]):
             # job из данных заявки — иначе история невидима витрине
             # (находка личного аудита Никиты 28.11). Ключ trk:{num} не
             # коллидирует с hh:/sha1-пространствами.
+            # Аудит B4: у импортированных заявок Company/Role часто «—» —
+            # карточки «— | —» в витрине неотличимы; публичный маркер
+            # hh:<vid> из Notes идёт в титул (и hh_id): названиям взяться
+            # неоткуда, а vid хотя бы идентифицирует вакансию (бэкфилл
+            # имени — при появлении браузерного шва)
+            comp = a["company"].strip()
+            role = a["role"].strip()
+            hm = re.search(r"\bhh:(\d+)\b", a["notes"])
+            title, hh_id = a["role"], ""
+            if hm and comp in ("", "—", "-"):
+                vid = hm.group(1)
+                hh_id = vid
+                title = (f"hh:{vid} — {role}"
+                         if role not in ("", "—", "-") else f"hh:{vid}")
             jobs[f"trk:{a['num']}"] = {
-                "job_key": f"trk:{a['num']}", "url": "", "title": a["role"],
+                "job_key": f"trk:{a['num']}", "url": "", "title": title,
                 "company": a["company"], "portal": "tracker",
                 "posted": a["date"], "first_seen": a["date"],
                 "salary": "", "status": a["status"] or "applied",
                 "score": None, "decision": "",
-                "tracker_num": a["num"], "hh_id": "",
+                "tracker_num": a["num"], "hh_id": hh_id,
             }
             continue
         j = jobs[key]

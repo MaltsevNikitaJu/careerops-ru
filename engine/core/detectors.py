@@ -188,7 +188,15 @@ JS_TASKS = """([PREF_RE_STR, C]) => {
             else if (/график|занятост|формат/i.test(ctx)) val = C.format;
             else if (/телефон|phone/i.test(ctx)) val = C.phone;
             else if (/telegram|тг|username/i.test(ctx)) val = C.tg;
-            else if (/возраст/i.test(ctx)) val = C.age || '';
+            else if (/возраст/i.test(ctx)) {
+                // возраст-гвард (разведка 28.11): C.age может быть
+                // undefined (недозаполненный конфиг) — НЕ писать ничего
+                // и НЕ инкрементировать acted: пустое поле хуже
+                // пропущенного вопроса
+                if (C.age === undefined || C.age === null
+                        || !String(C.age).trim()) return;
+                val = C.age;
+            }
             const proto = window.HTMLTextAreaElement.prototype;
             Object.getOwnPropertyDescriptor(proto, 'value').set.call(t, val);
             t.dispatchEvent(new Event('input', {bubbles: true}));
@@ -242,6 +250,28 @@ JS_OVERLAYS = """() => {
         '[data-qa="relocation-warning-confirm"]');
     if (vis(rel)) { rel.click(); did.push('reloc'); }
     return did;
+}"""
+
+# Вопросы работодателя на СТРАНИЦЕ вакансии, до отклика (разведка §2/§6:
+# виджет [data-qa^="vacancy-response-question_"]: work_place_location,
+# employment_and_work_mode, is_vacancy_open, salary_options, how_to_contact,
+# other). ТОЛЬКО сбор (enrichment для витрины/подготовки) — автомат отклика
+# это НЕ читает и на решения не влияет. Document-order: первый элемент
+# с данным data-qa — внешний контейнер, вложенные не дублируем.
+JS_VACANCY_QUESTIONS = """() => {
+    const out = [];
+    const seen = {};
+    document.querySelectorAll(
+        '[data-qa^="vacancy-response-question_"]').forEach(el => {
+        const qa = el.getAttribute('data-qa') || '';
+        if (!qa || seen[qa]) return;
+        seen[qa] = true;
+        const text = (el.innerText || '').trim();
+        if (!text) return;
+        out.push({id: qa.replace('vacancy-response-question_', ''),
+                  text: text.slice(0, 300)});
+    });
+    return out;
 }"""
 
 JS_SUBMIT = """() => {

@@ -5,7 +5,8 @@
 import React from 'react'
 import { get } from '../api.js'
 import { PORTAL_RU, StatusChip, ScoreChip } from './JobsPage.jsx'
-import { DECISION_TONE, normalizeJd, formatSalary } from './lang.js'
+import { DECISION_TONE, normalizeJd, formatSalary, questionsOf }
+  from './lang.js'
 import './JobsPage.css'
 
 function TlStatus({ s }) {
@@ -128,6 +129,20 @@ export default function JobDetail({ jobKey }) {
                 {j.first_seen && <span>в индексе с {j.first_seen}</span>}
               </div>
             </header>
+
+            {/* Вопросы работодателя (hh-виджет анкеты на странице
+                вакансии): поле questions в ответе кладёт движок;
+                нет вопросов — секции нет */}
+            {questionsOf(j).length > 0 && (
+              <section className="jb-d-sec">
+                <h3>Вопросы работодателя</h3>
+                <div className="jb-q-list">
+                  {questionsOf(j).map((q) => (
+                    <span key={q} className="jb-chip jb-q">{q}</span>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <section className="jb-d-sec">
               <h3>Таймлайн статусов</h3>

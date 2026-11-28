@@ -69,10 +69,17 @@ def reserve_num() -> int:
 
 
 def extract_jd(url: str) -> str:
-    """SSR-текст вакансии (hh: div vacancy-description; habr/rabota: whole)."""
+    """SSR-текст вакансии (hh: div vacancy-description; habr: секция
+    basic-section--appearance-vacancy-description; rabota: whole)."""
     r = requests.get(url, headers=UA, timeout=30)
     r.raise_for_status()
     html = r.text
+    if "career.habr.com" in url:
+        # habr: чистая секция описания, без навигации (разведка 28.11)
+        from providers.habr import extract_description
+        jd = extract_description(html)
+        if jd:
+            return jd
     m = re.search(r'<div[^>]+data-qa="vacancy-description"[^>]*>(.*?)</div>\s*'
                   r'(?=<div|<footer|$)', html, re.S)
     body = m.group(1) if m else html

@@ -164,8 +164,9 @@ function BoardRow({ board, putBoard }) {
 
 // Запросы одного борда: textarea, строка = запрос. «Сохранить»
 // шлёт массив (трим + без пустых); после успеха бокс приводится
-// к канонической форме — одна строка на запрос.
-function QueriesBox({ board, label, queries, putQueries }) {
+// к канонической форме — одна строка на запрос. Подсказка под полем —
+// формат запросов конкретного борда (разведка board-intel).
+function QueriesBox({ board, label, queries, putQueries, hint }) {
   const [text, setText] = React.useState((queries ?? []).join('\n'))
   const [busy, setBusy] = React.useState(false)
   const [msg, setMsg] = React.useState(null)
@@ -202,6 +203,7 @@ function QueriesBox({ board, label, queries, putQueries }) {
         spellCheck="false" value={text} disabled={busy}
         placeholder="один запрос в строке"
         onChange={(e) => { setText(e.target.value); setMsg(null) }} />
+      {hint && <p className="pf-q-hint">{hint}</p>}
     </div>
   )
 }
@@ -328,9 +330,13 @@ export default function ProfilePage() {
             ))}
             <div className="pf-qrow">
               <QueriesBox board="hh" label="hh.ru"
-                queries={queries.hh ?? []} putQueries={putQueries} />
+                queries={queries.hh ?? []} putQueries={putQueries}
+                hint={'Фильтры URL hh: text= (поиск), area= (город), '
+                  + 'schedule=remote. Пример: "frontend vue" — один '
+                  + 'запрос на строку'} />
               <QueriesBox board="rabota" label="rabota.ru"
-                queries={queries.rabota ?? []} putQueries={putQueries} />
+                queries={queries.rabota ?? []} putQueries={putQueries}
+                hint="Запросы = поисковые строки rabota.ru, одна на строку" />
             </div>
           </section>
 

@@ -6,6 +6,7 @@ import React from 'react'
 import { get } from '../api.js'
 import {
   STATUS_TONE, STATUS_GROUPS, APPLY_STATUS, statusRu, jobsRu, formatSalary,
+  gradeOf, isRemote,
 } from './lang.js'
 import './JobsPage.css'
 
@@ -34,11 +35,13 @@ export function ScoreChip({ score }) {
 
 function JobCard({ j }) {
   const sal = formatSalary(j.salary)
+  const grade = gradeOf(j)  // hirehi: «[грейд: …]» в description
   return (
     <a className="jb-card" href={`#/job/${j.job_key}`}
       onClick={() => sessionStorage.setItem('jobs-nav', '1')}>
       <div className="jb-card-top">
         <span className="jb-title">{j.title || 'без названия'}</span>
+        {grade && <span className="jb-chip jb-grade">{grade}</span>}
         <StatusChip status={j.status} />
       </div>
       <div className="jb-card-mid">
@@ -47,6 +50,7 @@ function JobCard({ j }) {
       </div>
       <div className="jb-card-meta">
         <span className="jb-portal">{PORTAL_RU[j.portal] ?? j.portal ?? '?'}</span>
+        {isRemote(j) && <span className="jb-chip tone-good">удалённо</span>}
         {j.has_jd && <span className="jb-tag">описание</span>}
         {j.has_report && <span className="jb-tag">отчёт</span>}
         <span className="jb-flex" />

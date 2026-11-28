@@ -18,7 +18,8 @@ Python-процессом).
   /api/sources     — источники: сколько дал каждый борд, статусы
   /api/scans       — сканы по дням (таймлайн ингеста)
   /api/scores      — Machine Summary всех отчётов (reindex.parse_report)
-  /api/ghosts      — кластеры репостов (detect_reposts)
+  /api/ghosts      — кластеры репостов (detect_reposts): clusters
+                     (зеркальный проход) + title_clusters (без HOST_FOLDS)
   /api/followups   — due-пины
   /api/events      — хвост ledger (status-log)
   /api/index/stats — статистика индекса (jobs/jd/events/reports/fts +
@@ -239,24 +240,38 @@ def _dist_file(dist: Path, rel: str) -> Path | None:
     return p if p.is_file() else None
 
 
+# Кэш-политики статики dist (аудит C-13): ассеты vite несут хэш в имени —
+# immutable на год; html ссылается на хэши и обязан перечитываться после
+# пересборки, иначе закэшированная страница ведёт на несуществующие ассеты
+# (белый экран до Ctrl+F5)
+CACHE_ASSETS = "public, max-age=31536" + "000, immutable"  # год в секундах
+CACHE_HTML = "no-cache"
+
+
 def static_response(path: str, dist: Path | None = None):
     """Статика GET path из dashboard/dist.
 
-    (200, bytes, content_type) при попадании; (404, dict, None) иначе —
-    для «/» при несобранном dist в dict добавлен hint сборки. Выделено
-    из обработчика для прямой проверки (validate, секция 40).
+    (200, bytes, content_type, cache_control) при попадании (cache_control
+    — строка Cache-Control либо None); (404, dict, None, None) иначе — для
+    «/» при несобранном dist в dict добавлен hint сборки. Выделено из
+    обработчика для прямой проверки (validate, секция 40).
     """
     dist = DIST if dist is None else dist
     if not (dist / "index.html").is_file():
         err = {"error": f"нет роута {path}"}
         if path == "/":
             err["hint"] = BUILD_HINT
-        return 404, err, None
+        return 404, err, None, None
     f = _dist_file(dist, path.lstrip("/"))
     if f is None:
-        return 404, {"error": f"нет файла {path} в dashboard/dist"}, None
+        return 404, {"error": f"нет файла {path} в dashboard/dist"}, None, None
+    cache = None
+    if path.lstrip("/").startswith("assets/"):
+        cache = CACHE_ASSETS
+    elif f.suffix.lower() == ".html":
+        cache = CACHE_HTML
     return 200, f.read_bytes(), CTYPES.get(f.suffix.lower(),
-                                           "application/octet-stream")
+                                           "application/octet-stream"), cache
 
 
 def ledger_tail(n: int = 100) -> list:
@@ -351,16 +366,31 @@ def _fts_query(text: str) -> str:
     return " ".join('"' + t.replace('"', '""') + '"*' for t in toks)
 
 
+# Кэш отчётных ссылок (аудит C-12): _report_links зовёт каждый /api/jobs и
+# /api/job/<key>, полный парсинг reports/*.md на запрос деградирует линейно
+# по числу отчётов. Ключ — эффективный mtime каталога (максимум каталога и
+# файлов — как reindex._src_mtime: правка файла на месте тоже ловится);
+# смена mtime = перечитать
+_REPORT_LINKS_CACHE: dict[tuple[str, float], dict[str, dict]] = {}
+
+
 def _report_links(reports_dir: Path | None = None) -> dict[str, dict]:
     """job_key → свежайший отчёт {num, score, decision} (канон reports/).
 
     В индексе reports не несут job_key (связь отчёт↔вакансия живёт в URL
     файла), а витрине нужны и num, и has_report — читаем канон тем же
     парсером reindex.parse_report (прецедент: /api/scores), дедуп по
-    номеру как в _report_rows.
+    номеру как в _report_rows. Результат кэшируется по mtime каталога
+    (см. _REPORT_LINKS_CACHE); возвращённый словарь менять нельзя.
     """
     rd = BASE / "reports" if reports_dir is None else Path(reports_dir)
+    stamp = reindex._src_mtime(rd)
+    ckey = (str(rd), stamp)
+    cached = _REPORT_LINKS_CACHE.get(ckey)
+    if cached is not None:
+        return cached
     out: dict[str, dict] = {}
+    best: dict[str, tuple[str, str]] = {}  # key → (date, num) свежайшего
     seen: set[str] = set()
     for f in sorted(rd.glob("*.md")):
         r = reindex.parse_report(f)
@@ -369,10 +399,17 @@ def _report_links(reports_dir: Path | None = None) -> dict[str, dict]:
             continue  # не отчёт / имя не по канону / дубль номера / нет URL
         seen.add(r["num"])
         key = reindex._keys(r["url"])[0]  # вывод ключа — общий с индексом
-        cur = out.get(key)
-        if cur is None or (r["date"], r["num"]) > (cur["date"], cur["num"]):
+        # свежайший wins по (date, num); дата живёт в best, а не в выдаче
+        # (контракт поля report: {num, score, decision} — нашёл C-12-тест:
+        # прежнее cur["date"] падало KeyError на 2-м отчёте того же URL)
+        if best.get(key) is None or (r["date"], r["num"]) > best[key]:
+            best[key] = (r["date"], r["num"])
             out[key] = {"num": r["num"], "score": r["score"],
                         "decision": r["decision"]}
+    if len(_REPORT_LINKS_CACHE) > 8:  # tmp-каталоги тестов не копятся
+        for stale in list(_REPORT_LINKS_CACHE)[:-8]:
+            _REPORT_LINKS_CACHE.pop(stale)
+    _REPORT_LINKS_CACHE[ckey] = out
     return out
 
 
@@ -564,6 +601,15 @@ PUT_ROUTES = {
 }
 
 
+def ghosts_payload() -> dict:
+    """Оба списка репост-кластеров (аудит B6): «clusters» — зеркальный
+    проход (HOST_FOLDS, прежнее поле — совместимость), «title_clusters» —
+    титульный без фолдов; scan-history читается один раз на запрос."""
+    found = find_clusters()
+    return {"clusters": found["clusters"],
+            "title_clusters": found["title_clusters"]}
+
+
 def build_routes() -> dict:
     return {
         "/api/profile": lambda q: profile_admin.read_profile(),
@@ -577,12 +623,12 @@ def build_routes() -> dict:
             "triage": triage_counts(),
             "reports": len(report_summaries()),
             "followups_due": len(tracker.due_followups()),
-            "ghost_clusters": len(find_clusters()),
+            "ghost_clusters": len(find_clusters()["clusters"]),
         },
         "/api/sources": lambda q: scan_stats(),
         "/api/scans": lambda q: {"by_day": scan_stats()["by_day"]},
         "/api/scores": lambda q: {"reports": report_summaries()},
-        "/api/ghosts": lambda q: {"clusters": find_clusters()},
+        "/api/ghosts": lambda q: ghosts_payload(),
         "/api/followups": lambda q: {"due": tracker.due_followups()},
         "/api/events": lambda q: {"events": ledger_tail()},
         "/api/index/stats": lambda q: index_stats(),
@@ -630,9 +676,9 @@ class Handler(BaseHTTPRequestHandler):
                     body["index_warning"] = warn
                 self._send(200, body)
                 return
-            code, payload, ctype = static_response(path)
+            code, payload, ctype, cache = static_response(path)
             if ctype is not None:  # собранный фронт: файл из dist
-                self._send_file(code, payload, ctype)
+                self._send_file(code, payload, ctype, cache)
             else:
                 self._send(code, payload)
         except Exception as e:  # дашборд не должен падать молча
@@ -697,9 +743,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_file(self, code: int, body: bytes, ctype: str):
+    def _send_file(self, code: int, body: bytes, ctype: str,
+                   cache_control: str | None = None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if cache_control:  # аудит C-13: ассеты immutable, html — no-cache
+            self.send_header("Cache-Control", cache_control)
         self._cors()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

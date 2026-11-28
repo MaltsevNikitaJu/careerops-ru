@@ -112,6 +112,20 @@
 .jb-date { font-size: 11px; color: var(--text-muted); white-space: nowrap;
   flex: none; }
 
+/* грейд (hirehi .job-tag.job-level → «[грейд: …]»): маленький чип
+   нейтрального тона рядом со статусом — тон уже дефолтный у .jb-chip */
+.jb-grade {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px; text-transform: lowercase;
+}
+
+/* вопросы работодателя (hh-виджет анкеты): чипы-строки в детали;
+   вопрос бывает длиннее строки — не режем, переносим словами */
+.jb-q-list {
+  display: flex; flex-wrap: wrap; gap: 6px; max-width: 70ch;
+}
+.jb-q { white-space: normal; line-height: 1.45; overflow-wrap: anywhere; }
+
 /* ── свои кнопки/нав-ссылки (гигиена: .theme-btn — только темам) ────────── */
 .jp-nav-link, .jp-page-btn, .jp-btn {
   border: 1px solid var(--border); background: var(--surface-1);

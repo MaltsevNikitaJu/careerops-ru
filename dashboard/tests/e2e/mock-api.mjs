@@ -8,7 +8,9 @@
 // фильтры portal/status-группа/score_min/q/sort/page (страница 24);
 // группы статусов — реестр STATUS_GROUPS; деталь = колонки + jd_text +
 // report{num,score,decision} + timeline[{date,from,to,source}] +
-// jd_fetched; ?fetch_jd=1 → 403 CSRF-гвард. Профиль (#/profile):
+// jd_fetched + questions (hh-виджет анкеты, разведка 28.11 — кладётся
+// в боевой API доработкой движка);
+// ?fetch_jd=1 → 403 CSRF-гвард. Профиль (#/profile):
 // GET /api/profile — canned-данные (все значения выдуманные),
 // PUT /api/profile/{creds,boards,queries} → всегда 403 CSRF-гвард
 // (canned-кейс, см. ниже). CORS не нужен: в e2e фронт
@@ -102,7 +104,7 @@ const SPECS = [
 ]
 
 // Развёртка в items: публичные поля — в порядке JOBS_COLS, приватные
-// (_jd/_report/_timeline) — только для /api/job/:key.
+// (_jd/_report/_timeline/_questions) — только для /api/job/:key.
 const ITEMS = SPECS.map(([job_key, title, company, portal, posted, status,
   score, decision, tracker, hh_id, salary, url, has_jd, report, timeline,
   jd]) => ({
@@ -112,8 +114,22 @@ const ITEMS = SPECS.map(([job_key, title, company, portal, posted, status,
   _jd: jd, _report: report.length ? report[0] : null, _timeline: timeline,
 }))
 
+// Дополя контракта (разведка board-intel 28.11; в боевой API их кладёт
+// доработка движка): questions — в деталь hh-вакансии (виджет анкеты
+// vacancy-response-question_*); «[грейд: …]» в description — hirehi;
+// location с «удалённо» — remote-маркер карточки. Мок должен покрывать
+// новые поля, иначе фронтовый рендер этих бейджей не проверяется.
+const EXTRA = {
+  'hh:101': { _questions: ['Готовы ли к релокации?',
+    'Формат работы: удалённо, офис или гибрид?',
+    'Укажите желаемую зарплату'] },
+  'hirehi:501': { description: '[грейд: senior] Golang-разработчик' },
+  'rabota:601': { location: 'удалённо' },
+}
+for (const it of ITEMS) Object.assign(it, EXTRA[it.job_key] || {})
+
 const publicItem = (it) => {
-  const { _jd, _report, _timeline, ...pub } = it
+  const { _jd, _report, _timeline, _questions, ...pub } = it
   return pub
 }
 
@@ -142,10 +158,13 @@ function jobsList(sp) {
       || String(r._jd || '').toLowerCase().includes(qText))
   }
   const sort = sp.get('sort') || 'posted'
+  // свежесть = posted, пустой posted → first_seen (аудит B5 боевого API,
+  // COALESCE(NULLIF(posted,''), first_seen)) — мок держит тот же контракт
+  const fresh = (r) => r.posted || r.first_seen || ''
   rows.sort(sort === 'score'
     ? (a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity)
-      || b.posted.localeCompare(a.posted) || a.job_key.localeCompare(b.job_key)
-    : (a, b) => b.posted.localeCompare(a.posted)
+      || fresh(b).localeCompare(fresh(a)) || a.job_key.localeCompare(b.job_key)
+    : (a, b) => fresh(b).localeCompare(fresh(a))
       || a.job_key.localeCompare(b.job_key))
   const page = Math.min(Math.max(1, parseInt(sp.get('page') || '1', 10) || 1),
     100000)
@@ -161,7 +180,8 @@ function jobDetail(key) {
   const it = ITEMS.find((r) => r.job_key === key)
   if (!it) return null
   return { ...publicItem(it), jd_text: it._jd, jd_fetched: false,
-    report: it._report, timeline: it._timeline }
+    report: it._report, timeline: it._timeline,
+    questions: it._questions ?? null }
 }
 
 // Монитор: минимум по контракту build_routes (каждый эндпоинт, который

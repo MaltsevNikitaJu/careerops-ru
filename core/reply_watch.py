@@ -6,7 +6,8 @@
 Auto-confirmation → Responded → Unknown.
 
 Вход: data/reply-candidates.json — [{id, chat, company, text, received_at}]
-(формат paste-reply оригинала: туда же пишет будущий чат-адаптер).
+(формат paste-reply оригинала: туда же пишет чат-адаптер; с 28.11 файл —
+{"chats": [...], "negotiations": [...]}, классифицируем chats).
 Выход: рекомендации set_status + матчинг к строкам трекера (company-сигнал).
 Ничего не пишет само: применение — через core.tracker.set_status
 (человек/раннер подтверждает).
@@ -95,6 +96,11 @@ def match_tracker(company: str, rows: list) -> list:
 
 def main(path: Path, apply: bool) -> int:
     data = json.loads(path.read_text(encoding="utf-8"))
+    # chat_adapter 28.11: файл стал {"chats": [...], "negotiations": [...]}
+    # (negotiations — структурированные отклики для витрины, не для
+    # классификации); классифицируем по-прежнему chats, легаси-список ок.
+    if isinstance(data, dict):
+        data = data.get("chats", [])
     from core import tracker
     rows = tracker._load_rows()
     print(f"кандидатов: {len(data)}")

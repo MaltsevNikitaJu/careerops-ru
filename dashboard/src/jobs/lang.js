@@ -148,3 +148,52 @@ export function normalizeJd(text) {
   if (cur.length) paras.push(cur.join(' '))
   return paras
 }
+
+// ── маркеры разведки 28.11 (board-intel) ─────────────────────────────
+// Данные приходят в индекс доработкой движка (провайдеры кладут их в
+// Job-поля); фронт только читает и НЕ ломается на их отсутствии:
+// нет поля — нет бейджа/секции. Формат бэкенда может быть сырым
+// (строка вместо массива) — нормализуем здесь, рендер получает чистое.
+
+// Грейд (hirehi .job-tag.job-level): провайдер помечает описание
+// маркером «[грейд: …]»; движок может отдать и готовое поле grade/level
+// — читаем всё, показываем извлечённое как есть.
+const GRADE_RE = /\[грейд:\s*([^\[\]]+?)\s*\]/i
+
+export function gradeOf(j) {
+  const direct = j?.grade ?? j?.level
+  if (typeof direct === 'string' && direct.trim()) return direct.trim()
+  for (const src of [j?.description, j?.title]) {
+    if (typeof src !== 'string') continue
+    const m = src.match(GRADE_RE)
+    if (m) return m[1].trim()
+  }
+  return ''
+}
+
+// Удалёнка (vakradar .work-mode--remote): «удалённо»/«remote» в
+// location (покрывает «удалённая работа», «Возможна удалёнка») или
+// workplace_type='remote' из Job-контракта.
+export function isRemote(j) {
+  const loc = typeof j?.location === 'string' ? j.location : ''
+  const wt = typeof j?.workplace_type === 'string' ? j.workplace_type : ''
+  return /\bremote\b|удал[её]н/i.test(loc) || wt.trim().toLowerCase() === 'remote'
+}
+
+// Вопросы работодателя (hh-виджет vacancy-response-question_* на
+// странице вакансии): движок кладёт в /api/job/<key> поле questions.
+// Сырые формы (строка с переводами строк; объекты с текстом) сводим к
+// плоскому списку строк — без пустот и дублей (дубли = ключи React).
+export function questionsOf(j) {
+  const raw = j?.questions
+  if (raw == null) return []
+  const arr = Array.isArray(raw) ? raw : String(raw).split(/[\n;]+/)
+  const out = []
+  for (const q of arr) {
+    const o = q && typeof q === 'object'
+      ? (q.text ?? q.question ?? q.label) : q
+    const t = String(o ?? '').trim()
+    if (t && !out.includes(t)) out.push(t)
+  }
+  return out
+}

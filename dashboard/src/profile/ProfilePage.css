@@ -127,6 +127,11 @@
   outline: 2px solid var(--series-1); outline-offset: 1px;
 }
 .pf-q textarea::placeholder { color: var(--text-muted); }
+/* подсказка формата запросов борда (разведка board-intel) */
+.pf-q-hint {
+  color: var(--text-muted); font-size: 11px; line-height: 1.5;
+  margin: 0;
+}
 
 /* ── кто я: плитки ────────────────────────────────────────────────────── */
 .pf-who {

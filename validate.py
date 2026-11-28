@@ -304,11 +304,15 @@ print("=== 13. Репосты: кластеры по сету слов + спа�
 def t_reposts():
     import tempfile
     from core.store import ScanHistory
-    from core.detect_reposts import find_clusters, title_key, host_of
+    from core.detect_reposts import (find_clusters, title_key, host_of,
+                                     raw_host_of)
     # сет слов: порядок свободен, пунктуация вырезается
     assert title_key("Frontend (Vue) — удалённо") == \
         title_key("удаленно vue frontend"), "нормализация"
     assert host_of("https://tyumen.hh.ru/v/1") == host_of("https://vakradar.ru/v/1") == "hh.ru"
+    # титульный проход (B6): фолдов нет — зеркало остаётся отдельным хостом
+    assert raw_host_of("https://vakradar.ru/v/1") == "vakradar.ru"
+    assert raw_host_of("https://tyumen.hh.ru/v/1") == "tyumen.hh.ru"
     d = Path(tempfile.mkdtemp())
     h = ScanHistory(d / "h.tsv")
     # кластер: одна компания, тот же сет слов, 3 URL (hh + зеркало vakradar + rabota)
@@ -323,6 +327,14 @@ def t_reposts():
     h.append("https://www.rabota.ru/vacancy/77", "added", portal="rabota",
              title="Frontend-разработчик", company="тест")
     h.rows[-1]["first_seen"] = str(D.today())
+    # B6: пара «одна компания + один сет слов» на РАЗНЫХ бордах —
+    # титульная эвристика обязана дать title_cluster
+    h.append("https://hh.ru/vacancy/200", "added", portal="hh",
+             title="Frontend разработчик", company="ООО Рога и копыта")
+    h.rows[-1]["first_seen"] = str(D.today() - timedelta(days=4))
+    h.append("https://career.habr.com/vacancies/100", "added", portal="habr",
+             title="Frontend разработчик", company="Рога и копыта")
+    h.rows[-1]["first_seen"] = str(D.today())
     # не-кластер: один URL дважды
     h.append("https://hh.ru/vacancy/2", "added", portal="hh",
              title="Backend", company="ООо Тест2")
@@ -336,15 +348,27 @@ def t_reposts():
         f.write("\t".join(COLS) + "\n")
         for r in h.rows:
             f.write("\t".join(str(r.get(c, "")) for c in COLS) + "\n")
-    cl = find_clusters(days=90, path=d / "h.tsv")
-    assert len(cl) == 1, f"ожидался 1 кластер, {len(cl)}"
-    c = cl[0]
-    assert c["cross_board"] is True, "hh+vakradar = межбордовый"
-    assert c["span_days"] == 5
+    res = find_clusters(days=90, path=d / "h.tsv")
+    cl, tc = res["clusters"], res["title_clusters"]
+    assert len(cl) == 2 and len(tc) == 2, (len(cl), len(tc))
+    a = next(c for c in cl if len(c["urls"]) == 3)
+    assert a["cross_board"] is True, "hh+vakradar = межбордовый"
+    assert a["span_days"] == 5
+    assert a["hosts"] == ["hh.ru", "rabota.ru"], a["hosts"]  # vakradar→hh
+    # титульный проход: те же группы, хосты сырые (без HOST_FOLDS)
+    at = next(c for c in tc if len(c["urls"]) == 3)
+    assert at["hosts"] == ["hh.ru", "vakradar.ru", "www.rabota.ru"], \
+        at["hosts"]
+    b = next(c for c in tc if len(c["urls"]) == 2)
+    assert b["hosts"] == ["career.habr.com", "hh.ru"] and b["span_days"] \
+        == 4 and b["cross_board"] is True, b
+    bb = next(c for c in cl if len(c["urls"]) == 2)
+    assert bb["hosts"] == ["habr.com", "hh.ru"], bb["hosts"]  # фолд — только тут
     return True
 
 
-check("кластер 2-URL/5-дней/межборд + не-кластер один-URL", t_reposts)
+check("кластер 2-URL/5-дней/межборд + title-кластеры без фолдов (B6)",
+      t_reposts)
 
 print("=== 14. Пороги скоринга (единственный источник) ===")
 from lib.score_action import (recommendation_for, triage_verdict,
@@ -2191,6 +2215,8 @@ def t_reindex():
         "001-alpha | url: https://hh.ru/vacancy/777777 hh:777777 |\n"
         "| 9 | 2026-11-05 | Омега | Историческая роль | N/A | applied | "
         "import | - | import_status=отклик; hh:555555 |\n"
+        "| 12 | 2026-11-07 | — | Тестировщик | N/A | applied | "
+        "import | — | hh:555777 |\n"
         , encoding="utf-8")
     (data / "status-log.tsv").write_text(
         "tracker#\tdate\tfrom\tto\tsource\tnote\n"
@@ -2209,14 +2235,13 @@ def t_reindex():
     src = {"pipeline.md": data / "pipeline.md",
            "scan-history.tsv": data / "scan-history.tsv",
            "triage-log.tsv": data / "triage-log.tsv",
-           "liveness-checks.tsv": data / "liveness-checks.tsv",  # нет файла
            "applications.md": data / "applications.md",
            "status-log.tsv": data / "status-log.tsv",
            "reports": reps, "jds": jds}
     db = d / "index.db"
 
     st = rx.rebuild(db, src)
-    assert st == {"jobs": 4, "jd_texts": 1, "events": 2, "reports": 1,
+    assert st == {"jobs": 5, "jd_texts": 1, "events": 2, "reports": 1,
                   "fts": st["fts"]} and isinstance(st["fts"], bool), st
     con = sqlite3.connect(str(db))
     try:
@@ -2250,7 +2275,7 @@ def t_reindex():
                        "001-alpha-2026-11-20.md"), rep
         meta = dict(con.execute("SELECT key,value FROM meta"))
         assert (meta["like_fallback"] == "0") == st["fts"] and \
-            meta["count:jobs"] == "4" and meta["build_stamp"], meta
+            meta["count:jobs"] == "5" and meta["build_stamp"], meta
         # поиск по JD: FTS5-зонд либо честный LIKE-fallback
         if st["fts"]:
             tables = {r[0] for r in con.execute(
@@ -2273,6 +2298,13 @@ def t_reindex():
             "WHERE job_key = 'trk:9'").fetchone()
         assert orphan == ("Историческая роль", "Омега", "applied", "9"), \
             orphan
+        # B4: сирота БЕЗ компании — публичный vid из Notes идёт в титул
+        # (карточки «— | —» в витрине неотличимы) и в hh_id
+        orphan_b4 = con.execute(
+            "SELECT title, company, hh_id FROM jobs "
+            "WHERE job_key = 'trk:12'").fetchone()
+        assert orphan_b4 == ("hh:555777 — Тестировщик", "—", "555777"), \
+            orphan_b4
 
         def digest() -> str:
             lines = []
@@ -2343,6 +2375,10 @@ def t_reindex():
     assert not audit_text("core/reindex.py", src_code), "личное в reindex.py"
     assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src_code), \
         "захардкожен путь с диском"
+    # B7: liveness-лог — не источник индекса (обновление журнала liveness
+    # не триггерит пересборку; файл читает gate_runner напрямую)
+    assert "liveness-checks.tsv" not in rx.SOURCES, \
+        "liveness-checks.tsv в SOURCES (аудит B7)"
     shutil.rmtree(d, ignore_errors=True)
     shutil.rmtree(d2, ignore_errors=True)
     return True
@@ -2381,8 +2417,8 @@ def t_index_api():
         "- [ ] https://hh.ru/vacancy/999999 | X | вне Pending | - | - |\n",
         encoding="utf-8")
     src = {n: data / n for n in ("pipeline.md", "scan-history.tsv",
-                                 "triage-log.tsv", "liveness-checks.tsv",
-                                 "applications.md", "status-log.tsv")}
+                                 "triage-log.tsv", "applications.md",
+                                 "status-log.tsv")}
     src["reports"] = d / "reports"
     src["reports"].mkdir()
     src["jds"] = d / "jds"
@@ -2439,8 +2475,8 @@ def t_index_api():
         h = api.Handler.__new__(api.Handler)
         got = []
         h._send = lambda code, obj: got.append(("json", code, obj))
-        h._send_file = lambda code, body, ctype: got.append(
-            ("file", code, body, ctype))
+        h._send_file = lambda code, body, ctype, cc=None: got.append(
+            ("file", code, body, ctype, cc))
         h.path = "/api/overview"
         h.do_GET()
         assert calls and got[-1][0] == "json" and got[-1][1] == 200, \
@@ -2462,12 +2498,20 @@ def t_index_api():
         e = got[-1]
         assert e[0] == "file" and e[1] == 200 and \
             e[2] == b"<html>ok</html>" and e[3].startswith("text/html"), e
+        # C-13: html — no-cache (иначе после пересборки закэшированная
+        # страница ссылается на несуществующие хэш-ассеты)
+        assert e[4] == "no-cache", e
         h.path = "/assets/app.js"
         h.do_GET()
         assert got[-1][0] == "file" and "javascript" in got[-1][3], got[-1]
+        # C-13: хэшированные ассеты — immutable на год
+        assert got[-1][4] == "public, max-age=31536" + "000, immutable", got[-1]
+        assert api.static_response("/assets/app.js", dist)[3] == \
+            "public, max-age=31536" + "000, immutable"
         h.path = "/assets/s.css"
         h.do_GET()
-        assert got[-1][3].startswith("text/css"), got[-1]
+        assert got[-1][3].startswith("text/css") and got[-1][4] == \
+            "public, max-age=31536" + "000, immutable", got[-1]
         # path-traversal: наружу dist не выходим (прямые вызовы + обработчик)
         (d / "secret.txt").write_text("x", encoding="utf-8")
         for bad in ("/../secret.txt", "/..%2Fsecret.txt",
@@ -2600,7 +2644,6 @@ def t_vitrina_api():
     src = {"pipeline.md": data / "pipeline.md",
            "scan-history.tsv": data / "scan-history.tsv",
            "triage-log.tsv": data / "triage-log.tsv",
-           "liveness-checks.tsv": data / "liveness-checks.tsv",  # нет файла
            "applications.md": data / "applications.md",
            "status-log.tsv": data / "status-log.tsv",
            "reports": reps, "jds": jds}
@@ -2804,6 +2847,21 @@ def t_vitrina_api():
         rx.ensure_fresh, api.job_detail, api.jobs_list = \
             orig_fresh, orig_det, orig_lst
 
+    # --- C-12: кэш _report_links по mtime каталога reports/ — повторные
+    # чтения мимо диска, новый отчёт пробивает кэш сменой mtime
+    links0 = api._report_links(reps)
+    assert links0["hh:777777"]["num"] == "001", links0
+    assert api._report_links(reps) is links0, "чистое чтение мимо кэша"
+    (reps / "003-gamma-2026-11-27.md").write_text(
+        "# 003 — Гамма · Dev\n\n"
+        "**Date:** 2026-11-27 · **URL:** https://hh.ru/vacancy/777777\n"
+        "**Score: 4.2/5** · **Decision: apply**\n\n"
+        "## Machine Summary\n```yaml\nscore: 4.2\ndecision: apply\n```\n",
+        encoding="utf-8")
+    links1 = api._report_links(reps)
+    assert links1 is not links0 and \
+        links1["hh:777777"]["num"] == "003", "новый отчёт не пробил кэш"
+
     # --- код-гарды: личное/абсолютные пути/общий шов/FTS ---
     src_api = (BASE / "core" / "dashboard_api.py").read_text(encoding="utf-8")
     assert not audit_text("core/dashboard_api.py", src_api), \
@@ -3001,7 +3059,6 @@ def t_status_groups():
     src = {"pipeline.md": data / "pipeline.md",
            "scan-history.tsv": data / "scan-history.tsv",
            "triage-log.tsv": data / "triage-log.tsv",  # нет файла
-           "liveness-checks.tsv": data / "liveness-checks.tsv",  # нет файла
            "applications.md": data / "applications.md",
            "status-log.tsv": data / "status-log.tsv",
            "reports": reps, "jds": jds}

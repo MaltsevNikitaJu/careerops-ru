@@ -35,7 +35,8 @@ from engine.core.bootstrap import (EVENTS_PATH, PROFILE_HH, SCREENSHOTS,
 from engine.core.detectors import (JS_BOXES, JS_LETTER, JS_OPEN,
                                    JS_OVERLAYS, JS_PICK_RESUME,
                                    JS_PICK_RESUME_OPTION, JS_SUBMIT,
-                                   JS_TASKS, in_negotiations, state)
+                                   JS_TASKS, JS_VACANCY_QUESTIONS,
+                                   in_negotiations, state)
 from engine.core.events import Events
 from engine.core.letters import build as build_letter
 
@@ -151,9 +152,18 @@ def run(vid: str, fullstack: bool, dry: bool):
             log(f"!! название не извлеклось — письмо отключено для {vid}")
         body_txt = pg.evaluate("document.body.innerText")
 
+        # вопросы работодателя на странице вакансии (разведка §2:
+        # виджет vacancy-response-question_*). ТОЛЬКО сбор в events —
+        # для витрины/подготовки; автомат отклика ниже это НЕ читает
+        try:
+            questions = pg.evaluate(JS_VACANCY_QUESTIONS) or []
+        except Exception as e:
+            log(f"вопросы вакансии не собраны: {str(e)[:80]}")
+            questions = []
+
         if pg.evaluate("/вы откликнулись/i.test(document.body.innerText)"):
             EV.append("hh", vid, "applied", status="applied",
-                      how="already", title=title[:50])
+                      how="already", title=title[:50], questions=questions)
             ctx.close()
             emit("already", title=title)
             return 6
@@ -161,7 +171,7 @@ def run(vid: str, fullstack: bool, dry: bool):
         scam = detect_scam(title, body_txt, cfg)
         if scam:
             EV.append("hh", vid, "skipped", status="skipped",
-                      reason=scam, title=title[:50])
+                      reason=scam, title=title[:50], questions=questions)
             ctx.close()
             emit("skipped", reason=scam)
             return 7
@@ -337,6 +347,7 @@ def run(vid: str, fullstack: bool, dry: bool):
 
         EV.append("hh", vid, ev_name, status=final_status,
                   title=title[:50], hidden_warning=warn_hidden,
+                  questions=questions,
                   evidence=truth if outcome in ("submitted", "already")
                   else None)
         ctx.close()
