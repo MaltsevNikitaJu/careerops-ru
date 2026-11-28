@@ -50,12 +50,24 @@ class ScanHistory:
             self.rows.append(row)
 
     def seen_keys(self) -> set:
-        """Пиняющие ключи: url (для решающих статусов) + listing_key."""
+        """Пиняющие ключи: url (сырой И нормализованный — B1 аудита:
+        норм-форма без схемы никогда не равна сырой, из-за чего не-hh
+        борды ре-добавлялись каждым прогоном) + listing_key."""
         keys = set()
+
+        def _norm(u: str) -> str:
+            u = u.strip().rstrip("/")
+            for pre in ("https://", "http://"):
+                if u.startswith(pre):
+                    u = u[len(pre):]
+                    break
+            return u
+
         for r in self.rows:
             if r.get("status") in OBSERVATIONAL or not r.get("url"):
                 continue
             keys.add(r["url"])
+            keys.add(_norm(r["url"]))
             if r.get("listing_key"):
                 keys.add(r["listing_key"])
         return keys
@@ -96,6 +108,15 @@ class Pipeline:
     def _load(self):
         if not self.path.exists():
             return
+
+        def _norm(u: str) -> str:
+            u = u.strip().rstrip("/")
+            for pre in ("https://", "http://"):
+                if u.startswith(pre):
+                    u = u[len(pre):]
+                    break
+            return u
+
         in_pend = False
         for ln in self.path.read_text(encoding="utf-8").splitlines():
             if ln.startswith("## "):
@@ -104,6 +125,7 @@ class Pipeline:
             m = re.match(r"- \[ \]\s*(\S+)", ln)
             if m and in_pend:
                 self.pending_urls.add(m.group(1))
+                self.pending_urls.add(_norm(m.group(1)))
 
     def add(self, job_url: str, company: str, title: str,
             location: str, comp: str, posted="", trust="") -> None:

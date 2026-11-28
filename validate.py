@@ -860,6 +860,9 @@ PERSONAL_PATTERNS: list[tuple[str, str]] = [
     ("generic_secret",
      r"(?i)\b(secret|token|password|api_?key)\b\s*[:=]\s*['\"]?[A-Za-z0-9_+-]{24,}"),
     ("fullname", "Мал" + "ьцев"),
+    # возраст — личный факт (D-3 аудита: возраст жил в публичной истории
+    # до фикса; валидируем навсегда). NN-плейсхолдеры глушатся маркером.
+    ("age", r"\b[2-6]\d\s+лет\b"),
 ]
 # Инверсия allowlist: аудит ВСЕХ tracked-файлов, кроме бинарных суффиксов
 # и точечных исключений (package-lock: sha512-integrity — легитимный hex).
@@ -1347,12 +1350,34 @@ def t_engine_workers_rabota():
                        capture_output=True, text=True, cwd=BASE)
     assert r.returncode == 0, f"--help rc={r.returncode}: {r.stderr[:100]}"
 
+    # A-4: воркер принимает --title и пишет его в события applied/already
+    # (порт rabota_worker.py:168,173 — журнал единственный источник истины)
+    assert "--title" in (r.stdout or ""), "нет флага --title в CLI воркера"
+    import json as _json
+    import tempfile as _tf
+    d = Path(_tf.mkdtemp())
+    ev = mod.Events(d / "events.jsonl")
+    mod._finish(ev, "5447609", 200, None, {}, title="PHP-разработчик")
+    mod._finish(ev, "5447601", 403, "RESPONSE_ALREADY_SENT", {},
+                title="Веб-разработчик")
+    mod._finish(ev, "5447602", 404, "VACANCY_NOT_FOUND", {},
+                title="Нот-фаунд")  # skipped — title не обязателен
+    recs = [_json.loads(x) for x in
+            (d / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    by_vid = {r_["vid"]: r_ for r_ in recs}
+    assert by_vid["5447609"].get("title") == "PHP-разработчик", \
+        f"applied без title (A-4): {by_vid['5447609']}"
+    assert by_vid["5447601"].get("title") == "Веб-разработчик", \
+        f"already без title (A-4): {by_vid['5447601']}"
+    assert by_vid["5447602"].get("status") == "skipped", by_vid["5447602"]
+
     src = src_path.read_text(encoding="utf-8")
     assert "x_token" not in src, "в исходнике есть литерал токена поиска"
     return True
 
 
-check("classify 6 кейсов / --help → 0 / импорт / без токена поиска",
+check("classify 6 кейсов / --help → 0 / --title в события applied+already "
+      "(A-4) / без токена поиска",
       t_engine_workers_rabota)
 
 # Секция Task 8: браузерный флоу не гоняется (сеть/антибот) — импорт,
@@ -1397,6 +1422,9 @@ print("=== 34. Локальные пути: гейт-раннер на engine/ +
 
 
 def t_paths_local():
+    import os
+    import tempfile
+    import time
     from core import browser as brw
     from core import gate_runner as gr
     # движок гейт-раннера — путь ВНУТРИ репо и файл существует
@@ -1404,6 +1432,66 @@ def t_paths_local():
     eng = BASE / "engine" / "hh_worker.py"
     assert rb.resolve() == eng.resolve(), f"REBUILD не engine/hh_worker.py: {rb}"
     assert rb.is_file(), f"файл движка не существует: {rb}"
+
+    # A-2: pick_fullstack — точный порт hh_orchestrator.py:60 (lower + 9
+    # ключей); фуллстек-титулы берут резюме hh_resume_full (--full)
+    for t in ("Senior Fullstack (Python)", "Full-stack разработчик",
+              "full stack junior", "Разработчик Битрикс", "bitrix",
+              "PHP-разработчик", "Backend инженер", "бэкенд",
+              "FULLSTACK / ФУЛСТЕК"):
+        assert gr.pick_fullstack(t) is True, f"pick_fullstack({t!r}) ложно"
+    for t in ("Frontend-разработчик", "Vue.js разработчик", "", None):
+        assert gr.pick_fullstack(t) is False, f"pick_fullstack({t!r}) истинно"
+
+    # A-3: gate_decision — движок только для ≥4.0; maybe_pass (3.5–3.99,
+    # «триаж прошёл, полная оценка ещё не делалась») раньше проваливался
+    # в движок из-за мёртвого условия на action
+    for s, want in [(0.0, "skip"), (2.9, "skip"),
+                    (3.0, "maybe"), (3.4, "maybe"),
+                    (3.5, "maybe"), (3.7, "maybe"), (3.99, "maybe"),
+                    (4.0, "engine"), (4.4, "engine"),
+                    (4.5, "engine"), (5.0, "engine")]:
+        got = gr.gate_decision(s)
+        assert got == want, f"gate_decision({s}) = {got} ≠ {want}"
+
+    # A-5: find_score — свежий отчёт (mtime) приоритетнее алфавитного
+    # первого, vid матчится по границам числа (111111 ≠ 1111112)
+    d = Path(tempfile.mkdtemp())
+    (d / "reports").mkdir()
+    (d / "data").mkdir()
+    (d / "data" / "triage-log.tsv").write_text(
+        "ts\tvid\tscore\n2026-11-27\t222333\t2.5/5 MARGINAL\n"
+        "2026-11-27\t4445551\t4.8/5 PASS\n", encoding="utf-8")
+    (d / "reports" / "a.md").write_text(
+        "# r\n\n```yaml\nscore: 1.1\nvid: 111111\n```\n", encoding="utf-8")
+    (d / "reports" / "z.md").write_text(
+        "# r\n\n```yaml\nscore: 4.2\nvid: 111111\n```\n", encoding="utf-8")
+    (d / "reports" / "m.md").write_text(
+        "# r\n\n```yaml\nscore: 4.9\nvid: 1111112\n```\n", encoding="utf-8")
+    now = time.time()
+    os.utime(d / "reports" / "a.md", (now - 300, now - 300))
+    os.utime(d / "reports" / "z.md", (now - 200, now - 200))
+    os.utime(d / "reports" / "m.md", (now - 100, now - 100))  # свежейший
+    saved_base = gr.BASE
+    gr.BASE = d  # боевые reports/ и data/ не трогаем — tmp-корень
+    try:
+        # m.md свежее всех, но его vid 1111112 — подстрочный матч
+        # закрыт; из подходящих свежейший z.md, а не алфавитный a.md
+        assert gr.find_score("111111") == (4.2, "z.md"), \
+            f"find_score: {gr.find_score('111111')}"
+        # a.md становится свежейшим → побеждает, хотя алфавитно он и так
+        # первый (mtime-сортировка не ломает очевидный случай)
+        os.utime(d / "reports" / "a.md", (now, now))
+        assert gr.find_score("111111") == (1.1, "a.md"), \
+            f"find_score после utime: {gr.find_score('111111')}"
+        # триаж: точный vid матчится, сосед 444555 внутри 4445551 — нет
+        assert gr.find_score("222333") == (2.5, "triage")
+        assert gr.find_score("444555") == (0.0, "none"), \
+            f"подстрочный vid в триаже: {gr.find_score('444555')}"
+        assert gr.find_score("987654") == (0.0, "none")
+    finally:
+        gr.BASE = saved_base
+
     # профиль сканера из core/browser.py — под profiles/
     prof = Path(brw.PROFILE)
     profdir = BASE / "profiles"
@@ -1420,7 +1508,8 @@ def t_paths_local():
 
 
 check("REBUILD=engine/hh_worker.py в репо + профиль под profiles/ "
-      "(чистый клон — SKIP)", t_paths_local)
+      "(чистый клон — SKIP) + pick_fullstack/gate_decision/find_score "
+      "(фиксы A-2/A-3/A-5)", t_paths_local)
 
 # Секция Task 10: живой прогон воркеров НЕ тестируется (браузер/профиль) —
 # семантика волны покрыта фейковым _spawn/_sleep.
@@ -1464,6 +1553,17 @@ def t_wave():
     left = wave.exclude_done(rows, ev)
     assert [c.get("vid") for c in left] == ["222222", None], \
         f"exclude_done: {left}"
+
+    # A-1: капча-очередь waiting_human вычитается из пула ДО среза лимита
+    # (порт вычета captcha/need_human/anti_ai из hh_orchestrator.py:41) —
+    # иначе стоп «капча → СТОП волны» превращается в стену на том же vid
+    ev.append("hh", "222222", "captcha", status="captcha")
+    left2 = wave.exclude_done(rows, ev, skip_waiting_human=True)
+    assert [c.get("vid") for c in left2] == [None], \
+        f"waiting_human-vid пробрался в todo (A-1): {left2}"
+    # без флага — прежняя семантика (wave_rabota: капчи на rabota-API нет)
+    assert [c.get("vid") for c in wave.exclude_done(rows, ev)] == \
+        ["222222", None], "без флага exclude_done изменил поведение"
 
     pacing = {"hh_pause_min": 480, "hh_pause_max": 720,
               "hh_long_after": 4, "hh_long_min": 1500, "hh_long_max": 2100}
@@ -1528,6 +1628,9 @@ def t_wave():
     src = (BASE / "core" / "wave.py").read_text(encoding="utf-8")
     assert "ProfileLock" in src and '"wave"' in src, "нет лока PROFILE_HH"
     assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src), "захардкожен путь с диском"
+    # A-1: волна реально вычитает капча-очередь до среза лимита
+    assert "skip_waiting_human=True" in src, \
+        "main() волны не вычитает waiting_human перед срезом лимита"
 
     gr_src = (BASE / "core" / "gate_runner.py").read_text(encoding="utf-8")
     assert wave.ENGINE_MARKER in gr_src, \
@@ -1536,6 +1639,11 @@ def t_wave():
     # литерал константы (определение без печати ослепляет волну так же)
     assert 'print(f"{ENGINE_MARKER}' in gr_src, \
         "gate_runner не печатает ENGINE_MARKER на call-site — стоп-правила слепнут"
+    # A-2/A-3: решения вшиты в run() гейт-раннера, а не только определены
+    assert "pick_fullstack(title)" in gr_src, \
+        "run() не передаёт --full по фуллстек-титулу (A-2)"
+    assert "gate_decision(score)" in gr_src, \
+        "run() не решает скор-банд через gate_decision (A-3)"
 
     # симметрия локов (находка Task 12): волна отказывает при живом .lock-chat
     assert "chat_lock_alive" in src and "занят чат-адаптером" in src, \
@@ -1812,15 +1920,26 @@ def t_wave_rabota():
         todo = [{"vid": str(7100 + i), "title": f"V{i}"} for i in range(3)]
         sleeps = []
         code, st = wr.run_wave(todo, False, cfg,
-                               _spawn=lambda v, dr: (0, {"outcome": "applied"}),
+                               _spawn=lambda v, dr, t="": (0, {"outcome": "applied"}),
                                _sleep=sleeps.append)
         assert code == 0 and st["applied"] == 3, (code, st)
         assert len(sleeps) == 2, f"пауза после последнего: {sleeps}"
         assert all(120 <= s <= 240 for s in sleeps), sleeps
         assert len(tracker._load_rows()) == 5, "applied без строки трекера"
+        # A-4: волна передаёт титул кандидата в воркер (→ --title → события)
+        seen = []
+
+        def spawn_title(v, dr, t=""):
+            seen.append((v, t))
+            return 6, {"outcome": "already"}
+
+        code, st = wr.run_wave(todo, False, cfg, _spawn=spawn_title,
+                               _sleep=lambda s: None)
+        assert seen == [("7100", "V0"), ("7101", "V1"), ("7102", "V2")], \
+            f"титулы не дошли до воркера (A-4): {seen}"
         sleeps = []
         code, st = wr.run_wave(todo, False, cfg,
-                               _spawn=lambda v, dr: (6, {"outcome": "already"}),
+                               _spawn=lambda v, dr, t="": (6, {"outcome": "already"}),
                                _sleep=sleeps.append)
         assert code == 0 and st["already"] == 3 and st["applied"] == 0, \
             (code, st)
@@ -1828,7 +1947,7 @@ def t_wave_rabota():
         assert len(tracker._load_rows()) == 5, "already дал трекер-дубль"
         calls = []
 
-        def spawn_ld(v, dr):
+        def spawn_ld(v, dr, t=""):
             calls.append(v)
             return ((3, {"outcome": "login_dead"}) if v == "7101"
                     else (0, {"outcome": "applied"}))
@@ -1838,7 +1957,7 @@ def t_wave_rabota():
         assert code == 3 and calls == ["7100", "7101"], (code, calls)
         calls = []
 
-        def spawn8(v, dr):
+        def spawn8(v, dr, t=""):
             calls.append(v)
             return 8, None
 
@@ -1848,20 +1967,20 @@ def t_wave_rabota():
         # лок-отказ воркера (exit 9, без JSON) = СТОП волны, не «иное»
         # до пустого exit 0 (Important-фикс ревью T11)
         code, st = wr.run_wave(todo, False, cfg,
-                               _spawn=lambda v, dr: (9, None),
+                               _spawn=lambda v, dr, t="": (9, None),
                                _sleep=lambda s: None)
         assert code == 9, f"лок-отказ не остановил волну: {code}"
         n0 = len(tracker._load_rows())
         sleeps = []
         code, st = wr.run_wave(todo, True, cfg,
-                               _spawn=lambda v, dr: (0, {"outcome": "dry_ok"}),
+                               _spawn=lambda v, dr, t="": (0, {"outcome": "dry_ok"}),
                                _sleep=sleeps.append)
         assert code == 0 and st["dry_ok"] == 3 and st["applied"] == 0, \
             (code, st)
         assert sleeps == [], f"пауза в dry: {sleeps}"
         assert len(tracker._load_rows()) == n0, "dry записал в трекер"
         code, st = wr.run_wave(todo, False, cfg,
-                               _spawn=lambda v, dr: (1, {"outcome": "not_found"}),
+                               _spawn=lambda v, dr, t="": (1, {"outcome": "not_found"}),
                                _sleep=lambda s: None)
         assert code == 0 and st["other"] == 3 and st["applied"] == 0, \
             (code, st)
@@ -1871,6 +1990,9 @@ def t_wave_rabota():
     src = (BASE / "core" / "wave_rabota.py").read_text(encoding="utf-8")
     assert "ProfileLock" in src and '"wave"' in src, "нет лока PROFILE_RABOTA"
     assert not re.search(r"(?<!\w)[A-Za-z]:[/\\]", src), "захардкожен путь с диском"
+    # A-4: титул уходит в воркер list-аргументом subprocess (экранирование
+    # бесплатно, без shell) — не через конкатенацию строки
+    assert '"--title", title' in src, "нет --title в cmd воркера (A-4)"
     assert (BASE / "engine" / "rabota_respond.py").is_file(), \
         "нет субпроцесс-цели rabota_respond"
 
@@ -1882,7 +2004,7 @@ def t_wave_rabota():
 
 
 check("parse rabota/admit good+scam/tracker_action/трекер-идемпотент/"
-      "стопы-волны/--help", t_wave_rabota)
+      "стопы-волны/--title в воркер (A-4)/--help", t_wave_rabota)
 
 # Секция Task 13 (финал): пуш-гейт. Реестр PERSONAL_PATTERNS (секция 25)
 # применяем к диффам КАЖДОГО коммита ветки: личное не должно попадать в
@@ -3105,6 +3227,28 @@ def t_profile_admin():
 
 check("маски/merge-yaml/журнал/CSRF-гвард PUT/борды+запросы скана",
       t_profile_admin)
+
+print("=== 45. Дедуп скана: норм-форма URL в seen (B1 аудита) ===")
+
+
+def t_dedup_norm():
+    import tempfile
+    from core.store import ScanHistory, Pipeline
+    d = Path(tempfile.mkdtemp())
+    h = ScanHistory(d / "s.tsv")
+    h.rows.append({"url": "https://hirehi.ru/vacancy/302556", "status": "added",
+                   "listing_key": "", "fingerprint": ""})
+    sk = h.seen_keys()
+    assert "hirehi.ru/vacancy/302556" in sk, "норм-форма не в seen (B1)"
+    (d / "p.md").write_text(
+        "# i\n\n## Pending\n\n- [ ] https://hirehi.ru/vacancy/302556 | c | t\n",
+        encoding="utf-8")
+    p2 = Pipeline(d / "p.md")
+    assert "hirehi.ru/vacancy/302556" in p2.pending_urls,         "pipeline норм-форма (B1)"
+    return True
+
+
+check("норм-URL в seen_keys/pending_urls", t_dedup_norm)
 
 print()
 if FAILS:
