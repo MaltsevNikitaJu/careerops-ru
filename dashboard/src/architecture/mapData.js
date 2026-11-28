@@ -6,9 +6,9 @@
 // ============================================================================
 
 export const META = {
-  version: 9,
+  version: 10,
   updated: '2026-11-28',
-  note: 'Живёт в ветке feature/architecture-map; обновляется по ходу сессий.',
+  note: 'В main; обновляется по ходу сессий.',
 }
 
 // ---- Слои (ряды схемы). order = сверху вниз -------------------------------
@@ -18,7 +18,7 @@ export const LAYERS = [
   { id: 'L2', rail: 'L2', title: 'Liveness и ghost-детект' },
   { id: 'L3', rail: 'L3', title: 'Оценка (LLM-режимы)' },
   { id: 'L4', rail: 'L4', title: 'Гейты' },
-  { id: 'EXT', rail: 'EXT', title: 'Внешняя зона — движок откликов (job-hunt)' },
+  { id: 'EXT', rail: 'EXT', title: 'Движок (engine/)' },
   { id: 'L5', rail: 'L5', title: 'Трекер' },
   { id: 'L6', rail: 'L6', title: 'Наблюдение' },
   { id: 'CV', rail: 'CV', title: 'CV-контур' },
@@ -31,7 +31,7 @@ export const STATES = {
   live: { label: 'живой', tone: 'good' },       // работает сейчас
   ready: { label: 'готов', tone: 'info' },      // построен, ждёт своего такта
   off: { label: 'выключен', tone: 'muted' },    // сознательно отключён
-  external: { label: 'внешний', tone: 'warn' }, // живёт вне репо
+  external: { label: 'внешний', tone: 'warn' }, // вне git — локальные данные
   wait: { label: 'ждёт', tone: 'warn' },        // механизм готов, не подключён
 }
 
@@ -75,7 +75,7 @@ export const NODES = [
     writes: ['pipeline.md', 'scan-history.tsv'], reads: ['blacklist.md'] },
   { id: 'pipeline', row: 'L1', kind: 'store', title: 'pipeline.md', mono: 'data/pipeline.md',
     state: 'live',
-    desc: 'Инбокс: секции Pending / Processed, ~620 вакансий ждут. Строки тонкие: компания и зарплата часто «-» — полная информация появляется только после оценки.',
+    desc: 'Инбокс: секции Pending / Processed, счётчики динамические — см. /api/index/stats. Строки тонкие: компания и зарплата часто «-» — полная информация появляется только после оценки.',
     seams: ['s-thin'] },
   { id: 'scanhist', row: 'L1', kind: 'store', title: 'scan-history.tsv', mono: 'data/scan-history.tsv',
     state: 'live',
@@ -134,22 +134,24 @@ export const NODES = [
     state: 'wait',
     desc: 'Очередь контактов из interview-prep (contact_bridge). Движок заберёт при включённом конвейере.' },
 
-  // EXT — внешняя зона
-  { id: 'engine', row: 'EXT', kind: 'external', title: 'Движок откликов', mono: 'rebuild/hh_worker.py',
-    state: 'external',
-    desc: '«Руки» системы — ВНЕ репо: F:/pythonTrain/job-hunt/assistant/rebuild/. hh_worker (1 вакансия = 1 процесс, автомат, капча-детект), rabota_worker (API с пречеком), hirehi_worker. Путь захардкожен в gate_runner.',
-    files: ['F:/pythonTrain/job-hunt/assistant/rebuild/hh_worker.py'],
+  // EXT — движок откликов (engine/ этого репо)
+  { id: 'engine', row: 'EXT', kind: 'module', title: 'Движок откликов', mono: 'engine/ (воркеры)',
+    state: 'live',
+    desc: '«Руки» системы — engine/ этого репо. hh_worker (1 вакансия = 1 процесс, автомат, капча-детект), rabota_respond (API с пречеком), hirehi_extract. gate_runner зовёт воркеров напрямую; результат отклика — через core/tracker.py.',
+    files: ['engine/hh_worker.py', 'engine/rabota_respond.py', 'engine/hirehi_extract.py'],
     seams: ['s-engine'] },
-  { id: 'profiles', row: 'EXT', kind: 'external', title: 'browser-profile*', mono: 'browser-profile-hh и др.',
+  { id: 'profiles', row: 'EXT', kind: 'store', title: 'profiles/', mono: 'profiles/browser-profile-*',
     state: 'external',
-    desc: 'Боевые сессии бордов в старой папке. Локи (профиль = один процесс), капча-очередь ждёт ручного прохода Никиты.' },
-  { id: 'events', row: 'EXT', kind: 'external', title: 'events.jsonl', mono: 'append-only журнал движка',
-    state: 'external',
-    desc: 'Журнал движка — ВТОРАЯ правда об откликах (первая — наш status-log.tsv). Синхронизация не построена: включение конвейера упрётся сюда первым.',
+    desc: 'profiles/ в корне репо (вне git) — боевые сессии бордов, на новую машину копируются вручную. Локи (профиль = один процесс), капча-очередь ждёт ручного прохода владельца.' },
+  { id: 'events', row: 'EXT', kind: 'store', title: 'events.jsonl', mono: 'data/events.jsonl',
+    state: 'live',
+    desc: 'Движок пишет events.jsonl — внутренний журнал воркеров; отклик проводится через core/tracker.py (единственный писатель трекера). Двойной правды об откликах больше нет.',
+    files: ['engine/core/events.py'],
     seams: ['s-engine'] },
-  { id: 'chats', row: 'EXT', kind: 'external', title: 'Чат-адаптер', mono: 'read_chats.py',
+  { id: 'chats', row: 'EXT', kind: 'module', title: 'Чат-адаптер', mono: 'core/chat_adapter.py',
     state: 'wait',
-    desc: 'Читает переписку hh в старой зоне, кладёт paste-reply-форматом в reply-candidates.json. Механизм готов, к конвейеру не подключён.',
+    desc: 'core/chat_adapter.py (в репо): читает переписку hh, кладёт paste-reply-форматом в reply-candidates.json. Механизм готов, ждёт включения наблюдения.',
+    files: ['core/chat_adapter.py'],
     seams: ['s-cold'] },
 
   // L5 ТРЕКЕР
@@ -158,8 +160,8 @@ export const NODES = [
     desc: 'Канонический писатель: add_row / set_status (только канон-states) + ledger-строка + follow-up-пин при Applied (идемпотентно) + due_followups. Append-only, правды не теряем.',
     files: ['core/tracker.py', 'templates/states.yml'] },
   { id: 'applications', row: 'L5', kind: 'store', title: 'applications.md', mono: 'data/applications.md',
-    state: 'ready',
-    desc: 'Трекер заявок — ПУСТ (режим стройки). Исторические ~50 откликов ноября живут в старом проекте: кандидат на импорт.' },
+    state: 'live',
+    desc: 'Трекер заявок. Импорт истории ноября выполнен (core/import_history.py): 239 записей в applications.md/status-log.tsv — витрина показывает их карточками-сиротами.' },
   { id: 'ledger', row: 'L5', kind: 'store', title: 'status-log.tsv', mono: 'data/status-log.tsv',
     state: 'ready',
     desc: 'Append-only ledger переходов статусов. Единственный источник для аналитики (воронка, velocity, калибровка).' },
@@ -222,11 +224,11 @@ export const NODES = [
   // МОНИТОР
   { id: 'api', row: 'MON', kind: 'module', title: 'Локальный API', mono: 'core/dashboard_api.py',
     state: 'live',
-    desc: 'Stdlib http.server, 127.0.0.1:8765, ТОЛЬКО ЧТЕНИЕ боевых TSV/MD. 7 эндпоинтов: overview/sources/scans/scores/ghosts/followups/events.',
+    desc: 'Stdlib http.server, 127.0.0.1:8765. Читает боевые TSV/MD; 10 GET + 3 PUT (CSRF-гвард: конфиги профиля через канонических врайтеров) + dist-раздача — собранный dashboard/dist отдаётся как статика (Node только для разработки).',
     seams: ['s-role'] },
   { id: 'ui', row: 'MON', kind: 'module', title: 'React-дашборд', mono: 'dashboard/ (Vite)',
     state: 'live',
-    desc: 'Монитор конвейера: KPI, воронка, источники, скоры, ингест, таблицы. Эта страница — его часть: карта архитектуры и дорожная карта. До готовности не коммитится.' },
+    desc: 'Монитор конвейера: KPI, воронка, источники, скоры, ингест, таблицы; витрина #/jobs, профиль #/profile. Эта страница — его часть: карта архитектуры и дорожная карта. В main.' },
 ]
 
 // ---- Рёбра (главный поток; полные reads/writes — в панелях узлов) -----------
@@ -329,11 +331,11 @@ export const ROADMAP = [
   { id: 'rm-cards', status: 'done', title: 'Карточки вакансий (витрина v1)',
     desc: 'ВЫПОЛНЕНО 28.11 (ветка feature/cards-vitrina): страница #/jobs — фильтры (борд/статус/скор), FTS-поиск, сортировка, пагинация 24/стр; детальный слой: шапка/таймлайн/JD/итог оценки/ссылка на борд; обогащение по требованию (fetch_jd → jds/ → индекс видит и не перекачивает). Боевой прогон: 501 позиция, живой фетч с борда доказан. Дальше: человеческий язык, чистый JD-текст, UX-чистка (аудит 28.11).',
     seam: 's-thin' },
-  { id: 'rm-enrich', status: 'open', title: 'Слой обогащения карточек',
-    desc: 'Полная информация по требованию: SSR-fetch JD при первом открытии карточки → кэш в jds/. Донор механики — evaluate.py.',
+  { id: 'rm-enrich', status: 'done', title: 'Слой обогащения карточек',
+    desc: 'ВЫПОЛНЕНО 28.11 в составе rm-cards: fetch_jd по требованию — кнопка «Подтянуть описание» и ?fetch_jd=1 в API тянут JD в jds/, индекс подхватывает и не перекачивает. Остаток в backlog: автофетч при открытии карточки, обогащение компании/зарплаты.',
     seam: 's-thin' },
   { id: 'rm-tests', status: 'open', title: 'Тест-стратегия',
-    desc: 'Все решения и действия — под тестами. Сейчас validate.py (23 секции). Развилка: расширять validate.py или переезжать на pytest + фронт-тесты (vitest) для UI.',
+    desc: 'Все решения и действия — под тестами. Сейчас validate.py (44 секции) + e2e-смоук Playwright. Развилка: расширять validate.py или переезжать на pytest + фронт-тесты (vitest) для UI.',
     seam: null },
   { id: 'rm-engine', status: 'done', title: 'Движок: переезд в careerops-ru',
     desc: 'ВЫПОЛНЕНО 27.11 (ветка feature/engine-migration): rebuild/ из job-hunt портирован в engine/; правда об откликах унифицирована — движок вызывает core/tracker.py (единственный писатель), events.jsonl — внутренний журнал воркеров; боевые профили в profiles/ вне git; история ноябрьских откликов импортирована в трекер; запуск с одного места (run.bat).',
@@ -358,7 +360,7 @@ export const ROADMAP_STATUS = {
 export const DECISIONS = [
   { date: '2026-11-28', text: 'СТРАНИЦА ПРОФИЛЯ ЗАВЕРШЕНА: креды (маскировка+PUT+журнал), борды вкл/выкл (скан И волны гейтятся), запросы hh/rabota конфигурируются, «кто я». Ревью Needs-fixes → 4 Important закрыты (гейт волн, пример, честный конфиг, контрактный мок). v0.3.0-alpha.' },
   { date: '2026-11-28', text: 'E2E-АВТОТЕСТЫ ИНТЕРФЕЙСА ЗАВЕРШЕНЫ: Playwright-смоук (12 сценариев) на контракт-верном мок-API — фильтры/группы/поиск/деталь/deep-link/зарплаты/сирота/CSRF-403/темы/консоль; npm run test:e2e; бэк покрыт 43 секциями validate. Ревью Approved (мок зеркалит API поле-в-поле, ноль sleep).' },
-  { date: '2026-11-28', text: 'ВОЛНА «ЧЕЛОВЕЧЕСКОЕ ЛИЦО» ЗАВЕРШЕНА: словарь статусов + 6 групп (бэк-реестр + фронт-словарь), зарплаты-форматтер (dict-repr rabota → человек), JD абзацами, пейджер без глотания кликов, русский монитор; БОНУС по личному аудиту: карточки-сироты истории (239 ноябрьских откликов видны витрине, 730 карточек) + реальный импорт истории выполнен. Ревью Approved, два минора закрыты сразу.' },
+  { date: '2026-11-28', text: 'ВОЛНА «ЧЕЛОВЕЧЕСКОЕ ЛИЦО» ЗАВЕРШЕНА: словарь статусов + 6 групп (бэк-реестр + фронт-словарь), зарплаты-форматтер (dict-repr rabota → человек), JD абзацами, пейджер без глотания кликов, русский монитор; БОНУС по личному аудиту: карточки-сироты истории (239 ноябрьских откликов видны витрине) + реальный импорт истории выполнен. Ревью Approved, два минора закрыты сразу.' },
   { date: '2026-11-28', text: 'ВИТРИНА КАРТОЧЕК ЗАВЕРШЕНА: порционный подход Никиты (витрина → пульт-слои). Страница #/jobs на индексе, JD по требованию, ревью-фикс: jds-скан в индексе. Личный аудит контроллера добавил 5 пунктов дорожной карты (язык/JD-текст/UX/E2E-тесты/профиль). Следующая порция — на выбор Никиты.' },
   { date: '2026-11-28', text: 'ИНТЕРФЕЙС = ПУЛЬТ (решение Никиты): управление, а не только чтение — ради горизонтального/вертикального расширения. Форма: API дирижирует существующими врайтерами/CLI (новой логики записи нет), журнал действий пульта append-only, боевые сабмиты за тумблером с подтверждением.' },
   { date: '2026-11-28', text: 'SQLite-индекс реализован: производный от файлового канона (reindex по mtime из API, транзакционно и атомарно), FTS5-зонд с LIKE-fallback, dist-раздача через dashboard_api — Node больше не нужен для использования. Боевой прогон: 501 вакансия. Следующий фронт — карточки вакансий в UI.' },
