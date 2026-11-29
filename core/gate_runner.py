@@ -204,5 +204,8 @@ if __name__ == "__main__":
     ap.add_argument("vid")
     ap.add_argument("--letter", type=Path, default=None)
     ap.add_argument("--live", action="store_true")
+    ap.add_argument("--dry", action="store_true",
+                    help="dry-режим (по умолчанию; флаг для совместимости "
+                         "с волной)")
     a = ap.parse_args()
     sys.exit(run(a.vid, a.letter, a.live))
