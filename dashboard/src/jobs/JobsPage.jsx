@@ -6,7 +6,7 @@ import React from 'react'
 import { get } from '../api.js'
 import {
   STATUS_TONE, STATUS_GROUPS, APPLY_STATUS, statusRu, jobsRu, formatSalary,
-  gradeOf, isRemote,
+  gradeOf, isRemote, relDateRu, useDocTitle,
 } from './lang.js'
 import './JobsPage.css'
 
@@ -27,7 +27,12 @@ export function StatusChip({ status }) {
 }
 
 export function ScoreChip({ score }) {
-  if (score == null || score === '') return null
+  // нет оценки — тире мелким моно: держит место в правом краю мета-строки,
+  // чтобы карточки без скора не «сдвигали» дату (чипом не делаем —
+  // тире не состояние, placeholder)
+  if (score == null || score === '') {
+    return <span className="jb-score jb-score-empty" title="нет оценки">—</span>
+  }
   const v = typeof score === 'number' ? score.toFixed(1) : score
   const tone = score >= 4 ? 'good' : score >= 3.5 ? 'warn' : 'muted'
   return <span className={`jb-chip jb-score tone-${tone}`}>{v}</span>
@@ -36,8 +41,16 @@ export function ScoreChip({ score }) {
 function JobCard({ j }) {
   const sal = formatSalary(j.salary)
   const grade = gradeOf(j)  // hirehi: «[грейд: …]» в description
+  // hover-превью: полное название + компания + зарплата + дата ISO
+  // (карточка режет длинные строки, тултип показывает целое)
+  const tip = [
+    j.title || 'без названия',
+    j.company || 'компания не указана',
+    sal || 'зарплата не указана',
+    j.posted || '',
+  ].filter(Boolean).join('\n')
   return (
-    <a className="jb-card" href={`#/job/${j.job_key}`}
+    <a className="jb-card" href={`#/job/${j.job_key}`} title={tip}
       onClick={() => sessionStorage.setItem('jobs-nav', '1')}>
       <div className="jb-card-top">
         <span className="jb-title">{j.title || 'без названия'}</span>
@@ -46,16 +59,20 @@ function JobCard({ j }) {
       </div>
       <div className="jb-card-mid">
         <span className="jb-co">{j.company || 'компания не указана'}</span>
-        {sal && <span className="jb-sal" title={sal}>{sal}</span>}
+        {sal
+          ? <span className="jb-sal" title={sal}>{sal}</span>
+          : <span className="jb-sal-none">зарплата не указана</span>}
       </div>
       <div className="jb-card-meta">
         <span className="jb-portal">{PORTAL_RU[j.portal] ?? j.portal ?? '?'}</span>
         {isRemote(j) && <span className="jb-chip tone-good">удалённо</span>}
-        {j.has_jd && <span className="jb-tag">описание</span>}
-        {j.has_report && <span className="jb-tag">отчёт</span>}
+        {j.has_jd && <span className="jb-tag" title="есть описание">●</span>}
+        {j.has_report && <span className="jb-tag" title="есть отчёт">▲</span>}
         <span className="jb-flex" />
         <ScoreChip score={j.score} />
-        {j.posted && <span className="jb-date">{j.posted}</span>}
+        {j.posted && (
+          <span className="jb-date" title={j.posted}>{relDateRu(j.posted)}</span>
+        )}
       </div>
     </a>
   )
@@ -140,6 +157,12 @@ export default function JobsPage() {
   const total = data?.total ?? 0
   const items = data?.items ?? []
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+
+  // заголовок вкладки: «N вакансий · careerops-ru»; пока тянутся данные —
+  // просто «Вакансии», чтобы не мигало «0 вакансий» на скелетоне
+  useDocTitle(data
+    ? `${total} ${jobsRu(total)} · careerops-ru`
+    : 'Вакансии · careerops-ru')
 
   return (
     <div className="app">

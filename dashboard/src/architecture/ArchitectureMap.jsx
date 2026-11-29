@@ -6,6 +6,7 @@ import {
   META, LAYERS, STATES, NODES, EDGES, CYCLES, SEAMS,
   ROADMAP, ROADMAP_STATUS, DECISIONS,
 } from './mapData.js'
+import { useDocTitle } from '../jobs/lang.js'
 import './map.css'
 
 // ---------- геометрия схемы -------------------------------------------------
@@ -353,6 +354,7 @@ function RoadmapTab({ seamFocus }) {
 
 // ---------- страница -----------------------------------------------------------
 export default function ArchitectureMap() {
+  useDocTitle('Карта архитектуры · careerops-ru')
   const [tab, setTab] = React.useState('map')
   const [sel, setSel] = React.useState(null)
   const [cycle, setCycle] = React.useState(null)

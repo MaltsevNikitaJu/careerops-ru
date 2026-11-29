@@ -3,6 +3,34 @@
 Формат: Keep a Changelog, версии SemVer. Альфа-серия 0.x — интерфейсы
 могут меняться без предупреждения.
 
+## [0.4.0-alpha] — 2026-11-29
+
+Сайт = пульт: не только смотришь, но и управляешь (спека
+docs/superpowers/specs/2026-11-29-pult-design.md).
+
+### Добавлено
+- **PUT /api/profile/candidate** {field, value}: whitelist из 6 полей —
+  name/city/salary_floor/remote_only → profile.yml (merge ветки),
+  tg/phone → engine-personal.yml answers (анкета откликов); гварды —
+  CSRF, число/bool по типу; who в GET /api/profile отдаёт обновляемые
+  поля (tg/phone с фолбэком на profile.yml)
+- **PUT /api/job/<key>/status** {status, note}: канонический писатель
+  tracker.set_status (source='ui'); заявки нет — строка создаётся
+  add_row'ом с URL-маркером; статус только из states.yml; индекс не
+  пересобирается — ленивая свежесть ближайшего GET
+- **POST /api/action/scan|liveness**: такты отдельным процессом
+  (Popen, stdout → data/action-<имя>.log), rate-limit 1/мин на
+  действие (429), запуск в журнале profile-actions.log; гварды
+  Host+CSRF, OPTIONS теперь разрешает POST
+- **GET /api/captcha-queue**: events.jsonl waiting_human('hh') —
+  только чтение, [{vid, status, title, ts}]
+- UI: секция «Данные кандидата» в #/profile (форма + одна кнопка,
+  PUT только по изменившимся полям), «Управление статусом» в
+  #/job/:key (селект — зеркало states.yml + заметка, карточка
+  перечитывается после успеха), панель «Пульт действий» + «Ждут
+  тебя: N» на мониторе; e2e-пульт (+3 сценария, 17 всего);
+  validate-секция 46
+
 ## [0.3.0-alpha] — 2026-11-28
 
 ### Добавлено

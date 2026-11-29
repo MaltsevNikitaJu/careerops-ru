@@ -8,7 +8,7 @@ import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
 import ProfilePage from './profile/ProfilePage.jsx'
-import { statusRu, decisionRu } from './jobs/lang.js'
+import { statusRu, decisionRu, useDocTitle } from './jobs/lang.js'
 
 function useHashRoute() {
   const [h, setH] = React.useState(() => window.location.hash)
@@ -242,12 +242,22 @@ const ACTIONS_RU = [
 function ActionPanel() {
   const [busy, setBusy] = React.useState(null)
   const [msg, setMsg] = React.useState(null)
+  // индикатор работы: имя такта, который только что пошёл. POST
+  // отвечает {started} мгновенно, а работа идёт в отдельном процессе —
+  // кнопка держит «Запущено…» 3 сек, чтобы клик имел видимое следствие
+  const [started, setStarted] = React.useState(null)
+  React.useEffect(() => {
+    if (!started) return undefined
+    const t = setTimeout(() => setStarted(null), 3000)
+    return () => clearTimeout(t)
+  }, [started])
   const run = async (name) => {
     setBusy(name)
     setMsg(null)
     try {
       await post(`/api/action/${name}`, {})
       setMsg({ kind: 'ok', text: 'запущено — процесс пошёл, журнал: data/' })
+      setStarted(name)
     } catch (e) {
       setMsg({ kind: 'err', text: actErrText(e) })
     } finally {
@@ -264,7 +274,8 @@ function ActionPanel() {
           <button key={name} type="button" className="theme-btn mon-btn"
             disabled={busy !== null} onClick={() => run(name)}
             title={note}>
-            {busy === name ? 'Запускаю…' : label}
+            {busy === name ? 'Запускаю…'
+              : started === name ? 'Запущено…' : label}
           </button>
         ))}
         {msg && (
@@ -306,6 +317,7 @@ function Monitor() {
   const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
     '/api/scores', '/api/ghosts', '/api/followups', '/api/events',
     '/api/captcha-queue'])
+  useDocTitle('Монитор · careerops-ru')
   const [theme, setTheme] = React.useState(() =>
     localStorage.getItem('theme') ||
     (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))

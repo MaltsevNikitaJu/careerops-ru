@@ -9,7 +9,7 @@ import React from 'react'
 import { get, put } from '../api.js'
 import { PORTAL_RU, StatusChip, ScoreChip } from './JobsPage.jsx'
 import { DECISION_TONE, decisionRu, normalizeJd, formatSalary, questionsOf,
-  TRACKER_STATES, TRACKER_CODES } from './lang.js'
+  statusRu, useDocTitle, TRACKER_STATES, TRACKER_CODES } from './lang.js'
 import './JobsPage.css'
 
 // Текст PUT-ошибки — тот же канон, что в ProfilePage (403 → CSRF-текст,
@@ -68,10 +68,12 @@ export default function JobDetail({ jobKey }) {
     return () => { live = false }
   }, [jobKey])
 
-  // селект стартует с текущего статуса, если он канонический для заявки
-  // (статусы скана — added/pending — каноном заявки не являются)
+  // селект стартует с текущего статуса, если он канонический для заявки;
+  // статусы скана (added/pending…) каноном не являются — их не подставляем
+  // молча: селект стоит на заглушке «— текущий: X —», пользователь
+  // выбирает статус сам (кнопка обновления до выбора заблокирована)
   React.useEffect(() => {
-    setSt(TRACKER_CODES.has(data?.status) ? data.status : 'evaluated')
+    setSt(TRACKER_CODES.has(data?.status) ? data.status : '')
   }, [data])
 
   const saveStatus = async () => {
@@ -108,6 +110,11 @@ export default function JobDetail({ jobKey }) {
   }
 
   const j = data
+  const sal = formatSalary(j?.salary)
+  // заголовок вкладки — титул вакансии; возврат на список восстановит
+  // «N вакансий · …» (useDocTitle возвращает прежний при размонтировании)
+  useDocTitle(j ? `${j.title || 'вакансия'} · careerops-ru`
+    : 'Вакансия · careerops-ru')
   return (
     <div className="jb-overlay" role="dialog" aria-modal="true"
       aria-label={j?.title || 'Карточка вакансии'}>
@@ -136,11 +143,9 @@ export default function JobDetail({ jobKey }) {
               <h2 className="jb-d-title">{j.title || 'без названия'}</h2>
               <div className="jb-d-sub">
                 <span className="jb-co">{j.company || 'компания не указана'}</span>
-                {formatSalary(j.salary) && (
-                  <span className="jb-sal" title={formatSalary(j.salary)}>
-                    {formatSalary(j.salary)}
-                  </span>
-                )}
+                {sal
+                  ? <span className="jb-sal" title={sal}>{sal}</span>
+                  : <span className="jb-sal-none">зарплата не указана</span>}
               </div>
               <div className="jb-d-chips">
                 <span className="jb-portal">
@@ -158,7 +163,9 @@ export default function JobDetail({ jobKey }) {
                 )}
                 {j.url && (
                   <a className="jb-d-link" href={j.url} target="_blank"
-                    rel="noopener noreferrer">Открыть на борде</a>
+                    rel="noopener noreferrer">Открыть на борде
+                    <span aria-hidden="true" className="jb-d-link-ico">↗</span>
+                  </a>
                 )}
               </div>
               <div className="jb-d-meta">
@@ -181,6 +188,12 @@ export default function JobDetail({ jobKey }) {
                 <select aria-label="Статус заявки" value={st}
                   disabled={stBusy}
                   onChange={(e) => { setSt(e.target.value); setStMsg(null) }}>
+                  {/* заглушка-ориентир: текущий статус записи виден прямо
+                      в селекте (для не-канонических — единственный способ
+                      его увидеть), выбрать её нельзя */}
+                  <option value="" disabled>
+                    — текущий: {j.status ? statusRu(j.status) : '—'} —
+                  </option>
                   {TRACKER_STATES.map(([code, ru]) => (
                     <option key={code} value={code}>{ru}</option>
                   ))}
@@ -190,7 +203,7 @@ export default function JobDetail({ jobKey }) {
                   disabled={stBusy} spellCheck="false"
                   onChange={(e) => { setNote(e.target.value); setStMsg(null) }} />
                 <button type="button" className="jp-btn jb-st-btn"
-                  onClick={saveStatus} disabled={stBusy}>
+                  onClick={saveStatus} disabled={stBusy || !st}>
                   {stBusy ? 'Обновляю…' : 'Обновить статус'}
                 </button>
                 {stMsg && (
@@ -219,7 +232,8 @@ export default function JobDetail({ jobKey }) {
             <section className="jb-d-sec">
               <h3>Таймлайн статусов</h3>
               {(j.timeline?.length ?? 0) === 0 ? (
-                <p className="jb-d-note">
+                <p className="jb-d-note jb-tl-empty">
+                  <span className="jb-tl-ico" aria-hidden="true">∅</span>
                   событий по этой заявке нет
                 </p>
               ) : (

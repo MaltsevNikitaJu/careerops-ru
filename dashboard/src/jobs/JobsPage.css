@@ -29,9 +29,9 @@
 }
 
 .jb-card {
-  display: flex; flex-direction: column; gap: 7px;
+  display: flex; flex-direction: column; gap: 8px;
   background: var(--surface-1); border: 1px solid var(--border);
-  border-radius: 10px; padding: 11px 13px 9px;
+  border-radius: 10px; padding: 13px 14px 11px;
   text-decoration: none; color: inherit; cursor: pointer;
 }
 .jb-card:hover {
@@ -45,7 +45,7 @@
 .jb-card-top { display: flex; align-items: flex-start; gap: 8px; }
 .jb-title {
   flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600;
-  line-height: 1.35; color: var(--text-primary);
+  line-height: 1.4; color: var(--text-primary);
   display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow: hidden;
 }
@@ -63,9 +63,12 @@
   min-width: 0; max-width: 100%; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
 }
+/* зарплаты нет — честный текст-заглушка (не чип: это не состояние),
+   мелким приглушённым, чтобы не спорила с настоящими вилками */
+.jb-sal-none { color: var(--text-muted); font-size: 11.5px; }
 .jb-card-meta {
-  display: flex; align-items: center; gap: 6px; margin-top: 2px;
-  padding-top: 7px; border-top: 1px solid var(--grid);
+  display: flex; align-items: center; gap: 6px; margin-top: 3px;
+  padding-top: 8px; border-top: 1px solid var(--grid);
 }
 .jb-flex { flex: 1; }
 
@@ -102,6 +105,8 @@
   font-variant-numeric: tabular-nums;
 }
 .jb-score { font-size: 10.5px; }
+/* пустой скор — тире мелким моно: держит место, не притворяясь чипом */
+.jb-score-empty { color: var(--text-muted); }
 .jb-portal {
   font-size: 10.5px; color: var(--text-secondary);
   border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px;
@@ -153,8 +158,8 @@
 /* ── скелетон загрузки ───────────────────────────────────────────────────── */
 .jb-skel {
   border: 1px solid var(--border); border-radius: 10px;
-  background: var(--surface-1); padding: 12px 13px;
-  display: flex; flex-direction: column; gap: 9px; min-height: 106px;
+  background: var(--surface-1); padding: 13px 14px;
+  display: flex; flex-direction: column; gap: 10px; min-height: 128px;
 }
 .jb-skel i {
   display: block; height: 10px; border-radius: 4px; background: var(--grid);
@@ -219,12 +224,21 @@
 .jb-decision {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+/* «Открыть на борде» — полноценная кнопка (не голая ссылка): рамка +
+   поверхность + глиф ↗ «вне»; цвет серии — акция ухода с витрины */
 .jb-d-link {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); background: var(--surface-1);
   color: var(--series-1); font-size: 12.5px; text-decoration: none;
+  border-radius: 8px; padding: 4px 10px; margin-left: 2px;
 }
-.jb-d-link:hover { text-decoration: underline; }
+.jb-d-link:hover {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+}
 .jb-d-link:focus-visible { outline: 2px solid var(--series-1);
-  outline-offset: 2px; border-radius: 4px; }
+  outline-offset: 2px; }
+.jb-d-link-ico { font-size: 11px; line-height: 1; }
 .jb-d-meta {
   display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
   font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -241,6 +255,9 @@
 
 /* таймлайн (ledger) */
 .jb-tl { list-style: none; margin: 0; padding: 0; max-width: 640px; }
+/* пустой таймлайн — глиф-пустышка рядом с текстом, не только слова */
+.jb-tl-empty { display: flex; align-items: baseline; gap: 8px; }
+.jb-tl-ico { color: var(--text-muted); }
 .jb-tl li {
   display: flex; align-items: center; gap: 12px;
   padding: 5px 0; border-bottom: 1px solid var(--grid); font-size: 12.5px;
@@ -292,7 +309,9 @@
 .jb-st select:disabled, .jb-st input:disabled { opacity: 0.55; }
 .jb-st input::placeholder { color: var(--text-muted); }
 .jb-st-btn { padding: 6px 14px; }
-.jb-st-btn:disabled { opacity: 0.6; cursor: wait; }
+/* заблокирована и в busy, и пока статус не выбран (заглушка) —
+   курсор нейтральный: «жди» здесь врало бы для второго случая */
+.jb-st-btn:disabled { opacity: 0.6; cursor: default; }
 .jb-st-ok { color: var(--good); font-size: 12px; }
 .jb-st-err { color: var(--warn-ink); font-size: 12px; }
 

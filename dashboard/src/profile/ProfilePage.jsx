@@ -9,6 +9,7 @@
 // строкой у действия: 403 → CSRF-текст, сетевой фейл → «API недоступен».
 import React from 'react'
 import { get, put } from '../api.js'
+import { useDocTitle } from '../jobs/lang.js'
 import './ProfilePage.css'
 
 // Текст PUT-ошибки: 403 — внятный CSRF-текст (гвард _same_site);
@@ -331,6 +332,7 @@ function WhoTile({ label, value, note, mono, small }) {
 }
 
 export default function ProfilePage() {
+  useDocTitle('Профиль · careerops-ru')
   const [theme, setTheme] = React.useState(() =>
     localStorage.getItem('theme') ||
     (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))

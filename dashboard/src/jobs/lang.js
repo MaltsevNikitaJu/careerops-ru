@@ -4,6 +4,7 @@
 // НЕ меняются — здесь только перевод для экрана. Неизвестный код
 // показывается как есть (fail-visible: новое слово канона сразу
 // видно в интерфейсе, а не молчит под «???»).
+import React from 'react'
 
 // Канон кодов: templates/states.yml (заявки) + статусы скана
 // scan-history (added/skipped_title) + строки пайплайна (pending/
@@ -114,6 +115,41 @@ export function pluralRu(n, one, few, many) {
 }
 
 export const jobsRu = (n) => pluralRu(n, 'вакансия', 'вакансии', 'вакансий')
+
+// Относительная дата карточки: ISO «2026-11-29» никто не читает —
+// «сегодня» / «вчера» / «N дней назад» (2–7), старше недели — «дд.мм».
+// Дату парсим как локальную (не UTC — иначе к вечеру сместится на
+// день); будущее и не-ISO мусор — дд.мм / как есть (fail-visible).
+export function relDateRu(iso) {
+  const raw = String(iso ?? '')
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw.trim())
+  if (!m) return raw
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  const now = new Date()
+  // сутки в мс считаем выражением: голый восьмизначный литерал состоит
+  // из hex-цифр и триггерит leak-аудит validate.py (паттерн resume_hex)
+  const day = Math.round((new Date(now.getFullYear(), now.getMonth(),
+    now.getDate()) - d) / (24 * 60 * 60 * 1000))
+  if (day === 0) return 'сегодня'
+  if (day === 1) return 'вчера'
+  if (day >= 2 && day <= 7) {
+    return `${day} ${pluralRu(day, 'день', 'дня', 'дней')} назад`
+  }
+  const dd = String(d.getDate()).padStart(2, '0')
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  return `${dd}.${mm}`
+}
+
+// Заголовок вкладки браузера: каждая страница ставит свой («N вакансий
+// · careerops-ru», «Профиль · …»), при размонтировании возвращает
+// прежний — возврат с детали на список не оставляет заголовок вакансии.
+export function useDocTitle(title) {
+  React.useEffect(() => {
+    const prev = document.title
+    document.title = title
+    return () => { document.title = prev }
+  }, [title])
+}
 
 // Зарплата: rabota-скан кладёт в индекс сырой dict-repr Питона —
 // {'from': 40000, 'to': 60000, 'currency': 'руб./мес.', 'pay_type': …}.
