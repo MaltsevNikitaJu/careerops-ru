@@ -12,8 +12,11 @@
 // в боевой API доработкой движка);
 // ?fetch_jd=1 → 403 CSRF-гвард. Профиль (#/profile):
 // GET /api/profile — canned-данные (все значения выдуманные),
-// PUT /api/profile/{creds,boards,queries} → всегда 403 CSRF-гвард
-// (canned-кейс, см. ниже). CORS не нужен: в e2e фронт
+// PUT /api/profile/{creds,boards,queries,candidate} и
+// PUT /api/job/<key>/status → всегда 403 CSRF-гвард
+// (canned-кейс, см. ниже). Пульт (#/): GET /api/captcha-queue —
+// очередь waiting_human; POST /api/action/{scan,liveness} — canned
+// {started, pid}. CORS не нужен: в e2e фронт
 // ходит через vite-прокси (same-origin).
 //
 // Осознанные отличия от боевого API (только внутри canned-логики):
@@ -237,17 +240,26 @@ const ROUTES = {
   ] }),
   '/api/index/stats': () => ({ jobs: 30, jd_texts: 1, events: 6,
     reports: REPORTS.length, fts: true, build_stamp: 'e2e-mock' }),
-  // Профиль (#/profile): контракт specs/2026-11-28-profile-page.md.
-  // Все значения выдуманные (мок = код, персональных данных нет):
-  // один кред задан (маска), один нет; борды hh/rabota из конфига,
-  // hirehi — дефолт выключен; запросы по два на борд.
+  // Капча-очередь (пульт, спека 2026-11-29): waiting_human hh — две
+  // выдуманные вакансии, у одной титула нет (fail-visible фронта)
+  '/api/captcha-queue': () => ({ queue: [
+    { vid: '556001', status: 'captcha',
+      title: 'Frontend-разработчик (Vue)', ts: '2026-11-28 10:00:00' },
+    { vid: '556002', status: 'need_human', title: '',
+      ts: '2026-11-28 11:30:00' },
+  ] }),
+  // Профиль (#/profile): контракт specs/2026-11-28-profile-page.md
+  // + пульт кандидата (2026-11-29: tg/phone в who). Все значения
+  // выдуманные (мок = код, персональных данных нет): один кред задан
+  // (маска), один нет; борды hh/rabota из конфига, hirehi — дефолт
+  // выключен; запросы по два на борд.
   '/api/profile': () => PROFILE,
 }
 
 const PROFILE = {
   who: {
     name: 'Алекс Конвейер', city: 'Москва', salary_floor: 100000,
-    remote_only: true,
+    remote_only: true, tg: '@alex_conv', phone: '+7 XXX XXX-XX-XX',
     thresholds: { strong_apply: 4.5, apply: 4.0, maybe: 3.0,
       triage_pass: 3.5 },
     cadence: { applied_first: 7, applied_subsequent: 7, applied_max: 2,
@@ -272,10 +284,17 @@ const PROFILE = {
   },
 }
 
-// Профильные PUT: canned-кейс CSRF-гварда (как ?fetch_jd=1) — всегда
-// 403, тело запроса не разбирается и никуда не пишется.
+// Профильные PUT + PUT-статус заявки: canned-кейс CSRF-гварда (как
+// ?fetch_jd=1) — всегда 403, тело запроса не разбирается и никуда
+// не пишется.
 const PUT_ROUTES = new Set(['/api/profile/creds', '/api/profile/boards',
-  '/api/profile/queries'])
+  '/api/profile/queries', '/api/profile/candidate'])
+const PUT_JOB_STATUS = /^\/api\/job\/[^/]+\/status$/
+
+// POST-такты пульта (scan/liveness): canned-успех {started, pid} —
+// e2e проверяет «запущено»-инлайн фронта, реальный спавн не нужен;
+// прочие POST → 404 (как боевой do_POST на неизвестное действие)
+const POST_ACTIONS = new Set(['/api/action/scan', '/api/action/liveness'])
 
 const send = (res, code, obj) => {
   const body = JSON.stringify(obj)
@@ -290,11 +309,20 @@ const server = http.createServer((req, res) => {
   if (req.method === 'PUT') {
     // слить тело, не рвать keep-alive; canned-гвард — см. PUT_ROUTES
     req.resume()
-    if (PUT_ROUTES.has(path)) {
+    if (PUT_ROUTES.has(path) || PUT_JOB_STATUS.test(path)) {
       send(res, 403,
         { error: 'CSRF-гвард: кросс-сайтовый запрос отклонён' })
     } else {
       send(res, 405, { error: `метод ${req.method} не поддерживается` })
+    }
+    return
+  }
+  if (req.method === 'POST') {
+    req.resume()
+    if (POST_ACTIONS.has(path)) {
+      send(res, 200, { started: true, pid: 4321 })
+    } else {
+      send(res, 404, { error: `нет роута ${path}` })
     }
     return
   }

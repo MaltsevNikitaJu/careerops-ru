@@ -1,13 +1,24 @@
 // JobDetail.jsx — полноэкранный слой карточки вакансии (#/job/:key).
-// Данные: GET /api/job/<key>, JD по требованию — ?fetch_jd=1.
+// Данные: GET /api/job/<key>, JD по требованию — ?fetch_jd=1;
+// статус заявки — PUT /api/job/<key>/status (канонические коды из
+// states.yml, селект TRACKER_STATES; после успеха карточка
+// перечитывается — индекс лениво пересоберётся на этом же GET).
 // Закрытие: Esc или крестик; пришли из списка — history.back(),
 // открыли ссылку напрямую — на #/jobs.
 import React from 'react'
-import { get } from '../api.js'
+import { get, put } from '../api.js'
 import { PORTAL_RU, StatusChip, ScoreChip } from './JobsPage.jsx'
-import { DECISION_TONE, decisionRu, normalizeJd, formatSalary, questionsOf }
-  from './lang.js'
+import { DECISION_TONE, decisionRu, normalizeJd, formatSalary, questionsOf,
+  TRACKER_STATES, TRACKER_CODES } from './lang.js'
 import './JobsPage.css'
+
+// Текст PUT-ошибки — тот же канон, что в ProfilePage (403 → CSRF-текст,
+// нет ответа → «API недоступен», прочее — как пришло, fail-visible)
+function putErrText(e) {
+  if (e && e.status === 403) return 'нет прав (CSRF) — открой из интерфейса'
+  if (!e || e.status == null) return 'API недоступен'
+  return String(e.message || e)
+}
 
 function TlStatus({ s }) {
   if (!s || s === '-') return <span className="jb-tl-arrow">—</span>
@@ -19,6 +30,10 @@ export default function JobDetail({ jobKey }) {
   const [err, setErr] = React.useState(null)
   const [jdBusy, setJdBusy] = React.useState(false)
   const [jdErr, setJdErr] = React.useState(null)
+  const [stBusy, setStBusy] = React.useState(false)
+  const [stMsg, setStMsg] = React.useState(null)
+  const [st, setSt] = React.useState('evaluated')
+  const [note, setNote] = React.useState('')
   const closeRef = React.useRef(null)
 
   const close = React.useCallback(() => {
@@ -52,6 +67,31 @@ export default function JobDetail({ jobKey }) {
       .catch((e) => { if (live) setErr(e) })  // Error с e.status (api.get)
     return () => { live = false }
   }, [jobKey])
+
+  // селект стартует с текущего статуса, если он канонический для заявки
+  // (статусы скана — added/pending — каноном заявки не являются)
+  React.useEffect(() => {
+    setSt(TRACKER_CODES.has(data?.status) ? data.status : 'evaluated')
+  }, [data])
+
+  const saveStatus = async () => {
+    setStBusy(true)
+    setStMsg(null)
+    try {
+      await put(`/api/job/${encodeURIComponent(jobKey)}/status`,
+        { status: st, note: note.trim() })
+      setNote('')
+      // перечитываем карточку: ленивая свежесть индекса подхватит
+      // изменившийся applications.md, таймлайн и чип обновятся сами
+      const d = await get(`/api/job/${encodeURIComponent(jobKey)}`)
+      setData(d)
+      setStMsg({ kind: 'ok', text: 'Статус обновлён' })
+    } catch (e) {
+      setStMsg({ kind: 'err', text: putErrText(e) })
+    } finally {
+      setStBusy(false)
+    }
+  }
 
   const fetchJd = async () => {
     setJdBusy(true)
@@ -129,6 +169,38 @@ export default function JobDetail({ jobKey }) {
                 {j.first_seen && <span>в индексе с {j.first_seen}</span>}
               </div>
             </header>
+
+            {/* Управление статусом (пульт): канонический писатель
+                tracker.py — статус заявки меняется здесь, таймлайн
+                ниже перечитывается после успеха */}
+            <section className="jb-d-sec">
+              <h3>Управление статусом{j.tracker_num
+                ? ` — заявка #${j.tracker_num}`
+                : ' — заявки ещё нет, будет создана'}</h3>
+              <div className="jb-st">
+                <select aria-label="Статус заявки" value={st}
+                  disabled={stBusy}
+                  onChange={(e) => { setSt(e.target.value); setStMsg(null) }}>
+                  {TRACKER_STATES.map(([code, ru]) => (
+                    <option key={code} value={code}>{ru}</option>
+                  ))}
+                </select>
+                <input type="text" aria-label="Заметка к статусу"
+                  placeholder="заметка (необязательно)" value={note}
+                  disabled={stBusy} spellCheck="false"
+                  onChange={(e) => { setNote(e.target.value); setStMsg(null) }} />
+                <button type="button" className="jp-btn jb-st-btn"
+                  onClick={saveStatus} disabled={stBusy}>
+                  {stBusy ? 'Обновляю…' : 'Обновить статус'}
+                </button>
+                {stMsg && (
+                  <span className={stMsg.kind === 'ok'
+                    ? 'jb-st-ok' : 'jb-st-err'} role="status">
+                    {stMsg.text}
+                  </span>
+                )}
+              </div>
+            </section>
 
             {/* Вопросы работодателя (hh-виджет анкеты на странице
                 вакансии): поле questions в ответе кладёт движок;

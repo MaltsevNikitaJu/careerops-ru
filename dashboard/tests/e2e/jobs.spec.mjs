@@ -155,11 +155,11 @@ test('11 темы: переключение светлой/тёмной меня
   const before = await page.evaluate(() =>
     document.documentElement.dataset.theme)
   expect(['light', 'dark']).toContain(before)
-  await page.locator('button.theme-btn').click()
+  await page.locator('button.theme-btn:not(.mon-btn)').click()
   const after = await page.evaluate(() =>
     document.documentElement.dataset.theme)
   expect(after).toBe(before === 'dark' ? 'light' : 'dark')
-  await page.locator('button.theme-btn').click()
+  await page.locator('button.theme-btn:not(.mon-btn)').click()
   const back = await page.evaluate(() =>
     document.documentElement.dataset.theme)
   expect(back).toBe(before)

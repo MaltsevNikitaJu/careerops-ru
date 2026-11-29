@@ -71,6 +71,24 @@ export const STATUS_GROUPS = [
 // фильтра, а выключенный конвейер (режим стройки).
 export const APPLY_STATUS = ['отклик', 'ответ', 'applied', 'responded']
 
+// Канонические статусы ЗАЯВКИ для селекта пульта (PUT /api/job/<key>/
+// status принимает только их). Зеркало templates/states.yml — подписи
+// оттуда же (ru); порядок — жизненный цикл, терминальные в конце.
+export const TRACKER_STATES = [
+  ['evaluated', 'Оценена'],
+  ['speculative', 'Присматриваюсь'],
+  ['applied', 'Отклик'],
+  ['responded', 'Есть ответ'],
+  ['assessment', 'Тестовое/анкета'],
+  ['interview', 'Интервью'],
+  ['offer', 'Оффер'],
+  ['hired', 'Найм'],
+  ['rejected', 'Отказ'],
+  ['discarded', 'Слил'],
+  ['skip', 'Скип'],
+]
+export const TRACKER_CODES = new Set(TRACKER_STATES.map(([c]) => c))
+
 export const DECISION_TONE = {
   strong_apply: 'good', apply: 'good', maybe: 'warn', skip: 'muted',
 }

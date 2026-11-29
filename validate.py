@@ -2987,7 +2987,7 @@ def t_api_security():
     assert ("status", 204) in sent, sent
     assert kv.get("Access-Control-Allow-Origin") == \
         "http://127.0.0.1:4173", kv
-    assert kv.get("Access-Control-Allow-Methods") == "GET, PUT", kv
+    assert kv.get("Access-Control-Allow-Methods") == "GET, PUT, POST", kv
     assert kv.get("Access-Control-Allow-Headers") == "Content-Type", kv
     sent.clear()
     hdrs(Origin="http://evil.example")
@@ -3490,6 +3490,347 @@ def t_dedup_norm():
 
 
 check("норм-URL в seen_keys/pending_urls", t_dedup_norm)
+
+# Секция пульта (спека 2026-11-29 pult-design): редактирование полей
+# кандидата (PUT /api/profile/candidate), статусы заявок каноническим
+# писателем tracker.py (PUT /api/job/<key>/status), такты отдельным
+# процессом с rate-limit (POST /api/action/*), капча-очередь
+# (GET /api/captcha-queue). Боевой canon/index.db не трогаем: фикстуры
+# во tmp (tracker-пути и bs.ROOT патчатся на весь блок, включая
+# проводной уровень — иначе do_PUT уходит в боевой applications.md).
+print("=== 46. Пульт: кандидат/статусы/такты/капча-очередь ===")
+
+
+def t_pult():
+    import io
+    import json
+    import shutil
+    import sqlite3  # noqa: F401 (фикстура индекса — как секция 41)
+    import subprocess
+    import tempfile
+    from types import SimpleNamespace
+    import yaml
+    from engine.core import bootstrap as bs
+    from core import dashboard_api as api
+    from core import profile_admin as pa
+    from core import reindex as rx
+    from core import tracker
+
+    # ── 1. put_candidate: whitelist, валидация, merge, журнал ──────────
+    d = Path(tempfile.mkdtemp())
+    (d / "config").mkdir()
+    (d / "data").mkdir()
+    (d / "config" / "profile.yml").write_text(yaml.safe_dump({
+        "candidate": {"full_name": "Тест Тестов", "city": "Тестоград",
+                      "telegram": "@old", "phone": "+7 000"},
+        "compensation": {"minimum": 100, "currency": "RUB"},
+        "location": {"remote_only": True},
+        "score_thresholds": {"apply": 4.0},
+    }, allow_unicode=True), encoding="utf-8")
+    (d / "config" / "engine-personal.yml").write_text(yaml.safe_dump({
+        "answers": {"tg": "@old", "phone": "+7 000", "city": "Тестоград",
+                    "salary": "От 100"},
+        "letters": {"paras": {"php": "абзац"}},
+    }, allow_unicode=True), encoding="utf-8")
+    (d / "cv.md").write_text("# cv", encoding="utf-8")
+
+    saved_root = bs.ROOT
+    bs.ROOT = d
+    try:
+        assert set(pa.CANDIDATE_LABELS) == {
+            "name", "city", "salary_floor", "remote_only", "tg", "phone"}, \
+            list(pa.CANDIDATE_LABELS)
+        assert pa.put_candidate("name", " Новое Имя ") == {"ok": True}
+        assert pa.put_candidate("city", "Город Н") == {"ok": True}
+        assert pa.put_candidate("salary_floor", 250000) == {"ok": True}
+        assert pa.put_candidate("salary_floor", 250000.5) == {"ok": True}
+        assert pa.put_candidate("remote_only", False) == {"ok": True}
+        assert pa.put_candidate("tg", "@newtg") == {"ok": True}
+        assert pa.put_candidate("phone", "+7 999") == {"ok": True}
+        prof = yaml.safe_load(
+            (d / "config" / "profile.yml").read_text(encoding="utf-8"))
+        # merge одной ветки: candidate/compensation/location правятся,
+        # пороги и прочие ключи candidate целы
+        assert prof["candidate"]["full_name"] == "Новое Имя"
+        assert prof["candidate"]["city"] == "Город Н"
+        assert prof["candidate"]["telegram"] == "@old"
+        assert prof["compensation"] == {"minimum": 250000.5,
+                                        "currency": "RUB"}, prof["compensation"]
+        assert prof["location"]["remote_only"] is False
+        assert prof["score_thresholds"] == {"apply": 4.0}
+        # флор-нормализация: целое → int (250000, не 250000.0)
+        pa.put_candidate("salary_floor", 300000)
+        prof = yaml.safe_load(
+            (d / "config" / "profile.yml").read_text(encoding="utf-8"))
+        assert prof["compensation"]["minimum"] == 300000 \
+            and isinstance(prof["compensation"]["minimum"], int)
+        # personal: только ветка answers, письма/прочие ответы целы
+        per = yaml.safe_load(
+            (d / "config" / "engine-personal.yml").read_text(encoding="utf-8"))
+        assert per["answers"]["tg"] == "@newtg" \
+            and per["answers"]["phone"] == "+7 999" \
+            and per["answers"]["city"] == "Тестоград" \
+            and per["answers"]["salary"] == "От 100", per["answers"]
+        assert per["letters"] == {"paras": {"php": "абзац"}}, per["letters"]
+        assert "правится пультом профиля" in (
+            d / "config" / "engine-personal.yml").read_text(encoding="utf-8")
+        # who: обновляемые поля в GET-профиле (tg/phone из personal)
+        w = pa.read_profile(root=d)["who"]
+        assert w["name"] == "Новое Имя" and w["tg"] == "@newtg" \
+            and w["phone"] == "+7 999" and w["remote_only"] is False, w
+        # невалидные правки → ValueError (→ 400 по проводу)
+        for field, val in (("email", "x"), ("salary_floor", "много"),
+                           ("salary_floor", True), ("salary_floor", -5),
+                           ("remote_only", "да"), ("name", ""),
+                           ("name", 5), ("tg", None)):
+            try:
+                pa.put_candidate(field, val)
+                return f"пропущено невалидное: {field}={val!r}"
+            except ValueError:
+                pass
+        # чистый клон без personal: tg/phone — фолбэк на profile.yml
+        d2 = Path(tempfile.mkdtemp())
+        (d2 / "config").mkdir()
+        (d2 / "config" / "profile.yml").write_text(yaml.safe_dump({
+            "candidate": {"telegram": "@fb", "phone": "+7 111"}},
+            allow_unicode=True), encoding="utf-8")
+        cw = pa.read_profile(root=d2)["who"]
+        assert cw["tg"] == "@fb" and cw["phone"] == "+7 111", cw
+        shutil.rmtree(d2, ignore_errors=True)
+
+        # ── 2. PUT /api/job/<key>/status: канонический писатель ────────
+        data = d / "d2"  # отдельный канон: трекер + индекс
+        data.mkdir()
+        (data / "pipeline.md").write_text(
+            "# Инбокс\n\n## Pending\n\n"
+            "- [ ] https://hh.ru/vacancy/701 | Альфа | Frontend | - | - |\n"
+            "- [ ] https://hh.ru/vacancy/702 | Бета | Backend | - | - |\n",
+            encoding="utf-8")
+        (data / "scan-history.tsv").write_text(
+            "url\tfirst_seen\tportal\ttitle\tcompany\tstatus\n"
+            "https://hh.ru/vacancy/701\t2026-11-28\thh\tFrontend\tАльфа\t"
+            "added\n"
+            "https://hh.ru/vacancy/702\t2026-11-28\thh\tBackend\tБета\t"
+            "added\n", encoding="utf-8")
+        (data / "applications.md").write_text(
+            "# Трекер заявок\n\n"
+            "| # | Date | Company | Role | Score | Status | Source | Report"
+            " | Notes |\n"
+            "|---|------|---------|------|-------|--------|--------|"
+            "--------|-------|\n"
+            "| 7 | 2026-11-28 | Альфа | Frontend | 4.6/5 | evaluated | wave"
+            " | — | url: https://hh.ru/vacancy/701 hh:701 |\n",
+            encoding="utf-8")
+        (data / "status-log.tsv").write_text(
+            "tracker#\tdate\tfrom\tto\tsource\tnote\n", encoding="utf-8")
+        (d / "reports").mkdir()
+        (d / "jds").mkdir()
+        db = d / "index.db"
+        st = rx.rebuild(db, {"pipeline.md": data / "pipeline.md",
+                             "scan-history.tsv": data / "scan-history.tsv",
+                             "triage-log.tsv": data / "triage-log.tsv",
+                             "applications.md": data / "applications.md",
+                             "status-log.tsv": data / "status-log.tsv",
+                             "reports": d / "reports", "jds": d / "jds"})
+        assert st["jobs"] == 2, st
+
+        saved_trk = (tracker.APPS, tracker.LEDGER, tracker.FOLLOWUPS)
+        saved_dbp = rx.DB_PATH
+        tracker.APPS = data / "applications.md"
+        tracker.LEDGER = data / "status-log.tsv"
+        tracker.FOLLOWUPS = data / "follow-ups.md"
+        rx.DB_PATH = db
+        try:
+            # заявка есть (tracker_num из индекса): переход + note
+            assert api.put_job_status("hh:701", {
+                "status": "interview", "note": "созвон в пн"}) == \
+                {"ok": True, "num": 7, "status": "interview"}
+            rows = tracker._load_rows()
+            assert rows[0][5] == "interview" and "созвон в пн" in rows[0][8]
+            led = (data / "status-log.tsv").read_text(
+                encoding="utf-8").strip().splitlines()
+            assert led[-1].split("\t")[2:6] == \
+                ["evaluated", "interview", "ui", "созвон в пн"], led[-1]
+            # заявки нет: строка создаётся add_row'ом с URL-маркером
+            r2 = api.put_job_status("hh:702", {"status": "speculative"})
+            assert r2 == {"ok": True, "num": 8, "status": "speculative"}, r2
+            rows = tracker._load_rows()
+            assert len(rows) == 2 and rows[1][0] == "8" \
+                and rows[1][5] == "speculative" \
+                and "url: https://hh.ru/vacancy/702" in rows[1][8], rows[1]
+            led = (data / "status-log.tsv").read_text(
+                encoding="utf-8").strip().splitlines()
+            assert led[-1].split("\t")[2:5] == \
+                ["evaluated", "speculative", "ui"], led[-1]
+            # гварды: неканонический статус/заметка-не-строка → 400;
+            # неизвестный ключ → None (→ 404)
+            for body in ({"status": "wfwf"}, {"status": None},
+                         {"status": "skip", "note": 5}):
+                try:
+                    api.put_job_status("hh:701", body)
+                    return f"пропущен невалидный статус: {body}"
+                except ValueError:
+                    pass
+            assert api.put_job_status("hh:999", {"status": "skip"}) is None
+            # applied сеет follow-up-пин (канонический хук трекера)
+            assert api.put_job_status("hh:701", {
+                "status": "applied"})["status"] == "applied"
+            assert (data / "follow-ups.md").exists() \
+                and "- next #7 " in (
+                    data / "follow-ups.md").read_text(encoding="utf-8")
+
+            # проводной уровень: CSRF до тела, 200/400/404 по семантике
+            h = api.Handler.__new__(api.Handler)
+            got = []
+            h._send = lambda code, obj: got.append((code, obj))
+
+            def hdrs(**kw):
+                lower = {k.lower(): v for k, v in kw.items()}
+
+                class _H:
+                    def get(self, k, dd=""):
+                        return lower.get(k.lower(), dd)
+                return _H()
+
+            def wire(method, path, raw, **kw):
+                h.path = path
+                h.headers = hdrs(**{"Content-Length": str(len(raw)), **kw})
+                h.rfile = io.BytesIO(raw)
+                getattr(h, method)()
+                return got[-1]
+
+            ok_body = json.dumps({"status": "interview"}).encode("utf-8")
+            for p in ("/api/job/hh:701/status", "/api/profile/candidate",
+                      "/api/action/scan"):
+                method = "do_POST" if p.startswith("/api/action") else "do_PUT"
+                h.path = p
+                h.headers = hdrs(**{"Sec-Fetch-Site": "cross-site"})
+                h.rfile = None
+                getattr(h, method)()
+                assert got[-1][0] == 403 and "CSRF" in got[-1][1]["error"], \
+                    (p, got[-1])
+            assert wire("do_PUT", "/api/job/hh:999/status",
+                        ok_body)[0] == 404
+            assert wire("do_PUT", "/api/job/hh:701/status", json.dumps(
+                {"status": "zzz"}).encode("utf-8"))[0] == 400
+            assert wire("do_PUT", "/api/job/hh:701/status", ok_body)[0] == 200
+            assert wire("do_PUT", "/api/profile/candidate", json.dumps(
+                {"field": "city", "value": "Город"}).encode("utf-8")) == \
+                (200, {"ok": True})
+            assert wire("do_PUT", "/api/profile/candidate", json.dumps(
+                {"field": "email", "value": "x"}).encode("utf-8"))[0] == 400
+        finally:
+            tracker.APPS, tracker.LEDGER, tracker.FOLLOWUPS = saved_trk
+            rx.DB_PATH = saved_dbp
+
+        # ── 3. POST /api/action/*: спавн, rate-limit, журнал ───────────
+        calls = []
+        orig_popen = subprocess.Popen
+        subprocess.Popen = lambda args, **kw: (
+            calls.append((args, kw)), SimpleNamespace(pid=777))[1]
+        orig_base = api.BASE
+        api.BASE = d
+        api._ACTION_LAST.clear()
+        try:
+            assert set(api.ACTIONS) == {"scan", "liveness"}
+            assert api.start_action("scan") == {"started": True, "pid": 777}
+            args, kw = calls[-1]
+            assert args == [sys.executable, str(d / "core" / "scan.py")], args
+            assert kw["cwd"] == str(d), kw["cwd"]
+            assert kw["stderr"] == subprocess.STDOUT, "stdout ребёнка не в лог"
+            assert (d / "data" / "action-scan.log").exists()
+            try:
+                api.start_action("scan")
+                return "rate-limit не сработал"
+            except api.RateLimited:
+                pass
+            # таймеры независимы по действию; окно прошло — снова можно
+            assert api.start_action("liveness")["pid"] == 777
+            api._ACTION_LAST["scan"] -= api.ACTION_MIN_PAUSE + 1
+            assert api.start_action("scan")["started"] is True
+            assert Path(calls[-1][0][1]).as_posix().endswith("core/scan.py"), \
+                calls[-1][0][1]
+            assert Path(calls[-2][0][1]).as_posix().endswith(
+                "core/check_liveness.py"), calls[-2][0][1]
+            # журнал: запуски пишутся как PUT-правки профиля
+            acts = [l.split("\t")[1:] for l in (d / "data" /
+                                                "profile-actions.log").
+                    read_text(encoding="utf-8").strip().splitlines()]
+            assert any(a[0] == "action" and a[1] == "scan started pid=777"
+                       for a in acts), acts
+            # проводной уровень: 200/429/404 (CSRF проверен выше)
+            api._ACTION_LAST.clear()
+            assert wire("do_POST", "/api/action/scan", b"{}")[0] == 200
+            assert wire("do_POST", "/api/action/scan", b"{}")[0] == 429
+            assert wire("do_POST", "/api/action/unknown", b"{}")[0] == 404
+        finally:
+            subprocess.Popen = orig_popen
+            api.BASE = orig_base
+
+        # ── 4. капча-очередь: фильтр hh/waiting, поля, чистый клон ─────
+        ev = d / "events.jsonl"
+        ev.write_text("\n".join([
+            json.dumps({"ts": "2026-11-29 10:00:00", "platform": "hh",
+                        "vid": "9001", "event": "captcha",
+                        "status": "captcha", "title": "Frontend Vue"}),
+            json.dumps({"ts": "2026-11-29 10:05:00", "platform": "hh",
+                        "vid": "9002", "event": "applied",
+                        "status": "applied"}),
+            json.dumps({"ts": "2026-11-29 10:06:00", "platform": "rabota",
+                        "vid": "9003", "event": "need_human",
+                        "status": "need_human"}),
+            "не-json-мусор",
+        ]) + "\n", encoding="utf-8")
+        q = api.captcha_queue(ev)
+        assert q == [{"vid": "9001", "status": "captcha",
+                      "title": "Frontend Vue",
+                      "ts": "2026-11-29 10:00:00"}], q
+        assert api.captcha_queue(d / "nope.jsonl") == [], "нет файла — не падаем"
+        routes = api.build_routes()
+        assert "/api/captcha-queue" in routes, "нет роута капча-очереди"
+        assert "/api/profile/candidate" in api.PUT_ROUTES, \
+            "нет PUT-роута кандидата"
+
+        # ── 5. код-гарды: зеркала канона, скрипты тактов, фронт ────────
+        src_api = (BASE / "core" / "dashboard_api.py").read_text(
+            encoding="utf-8")
+        assert not audit_text("core/dashboard_api.py", src_api), \
+            "личное в dashboard_api.py"
+        for script in api.ACTIONS.values():
+            assert (BASE / script).is_file(), f"скрипт такта нет: {script}"
+        assert "def do_POST" in src_api, "нет POST-обработчика тактов"
+        dpost = src_api[src_api.index("def do_POST"):src_api.index(
+            "def do_OPTIONS")]
+        assert "_same_site()" in dpost and "_host_ok()" in dpost, \
+            "POST без гвардов"
+        # селект фронта — зеркало states.yml (канон один, подписи те же)
+        states = yaml.safe_load((BASE / "templates" / "states.yml").
+                                read_text(encoding="utf-8"))["states"]
+        lang_js = (BASE / "dashboard" / "src" / "jobs" / "lang.js").read_text(
+            encoding="utf-8")
+        m = re.search(r"TRACKER_STATES = \[(.*?)\n\]", lang_js, re.S)
+        assert m, "нет TRACKER_STATES в lang.js"
+        pairs = re.findall(r"\['([a-z_]+)', '([^']+)'\]", m.group(1))
+        assert [p[0] for p in pairs] == list(states), \
+            (pairs, list(states))
+        assert dict(pairs) == {k: v["ru"] for k, v in states.items()}, \
+            "подписи селекта разошлись с states.yml"
+        # фронт-маркеры пульта (fail-visible, если секции потерялись)
+        for f, marker in (
+                ("dashboard/src/profile/ProfilePage.jsx", "Данные кандидата"),
+                ("dashboard/src/jobs/JobDetail.jsx", "Обновить статус"),
+                ("dashboard/src/App.jsx", "Пульт действий"),
+                ("dashboard/src/App.jsx", "Ждут тебя")):
+            assert marker in (BASE / f).read_text(encoding="utf-8"), \
+                f"нет маркера «{marker}» в {f}"
+    finally:
+        bs.ROOT = saved_root
+        shutil.rmtree(d, ignore_errors=True)
+    return True
+
+
+check("кандидат whitelist/статусы-трекер/такты-rate-limit/капча-очередь",
+      t_pult)
 
 print()
 if FAILS:

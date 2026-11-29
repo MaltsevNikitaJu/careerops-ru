@@ -3,7 +3,7 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, Cell, AreaChart, Area, ReferenceLine, LabelList,
 } from 'recharts'
-import { useApi } from './api.js'
+import { useApi, post } from './api.js'
 import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
@@ -222,9 +222,90 @@ function TableCard({ title, sub, head, rows, empty }) {
   )
 }
 
+// Текст POST/PUT-ошибки пульта: 403 — CSRF-текст, нет ответа —
+// «API недоступен», прочее (429 rate-limit и т.п.) — как пришло
+function actErrText(e) {
+  if (e && e.status === 403) return 'нет прав (CSRF) — открой из интерфейса'
+  if (!e || e.status == null) return 'API недоступен'
+  return String(e.message || e)
+}
+
+// Пульт действий (спека 2026-11-29): такты конвейера запускаются
+// кнопкой — API отвечает {started} сразу, работу делает отдельный
+// процесс (лог — data/action-<имя>.log). Повторный клик в ту же
+// минуту — внятная ошибка rate-limit, страница не крашится.
+const ACTIONS_RU = [
+  ['scan', 'Сканировать', 'новые вакансии бордов → инбокс'],
+  ['liveness', 'Проверить актуальность', 'pending-инбокс: живы ли вакансии'],
+]
+
+function ActionPanel() {
+  const [busy, setBusy] = React.useState(null)
+  const [msg, setMsg] = React.useState(null)
+  const run = async (name) => {
+    setBusy(name)
+    setMsg(null)
+    try {
+      await post(`/api/action/${name}`, {})
+      setMsg({ kind: 'ok', text: 'запущено — процесс пошёл, журнал: data/' })
+    } catch (e) {
+      setMsg({ kind: 'err', text: actErrText(e) })
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <div className="card mon-pult">
+      <h2>Пульт действий</h2>
+      <p className="sub">такты идут отдельным процессом; повтор — не чаще
+        раза в минуту на действие</p>
+      <div className="mon-actions">
+        {ACTIONS_RU.map(([name, label, note]) => (
+          <button key={name} type="button" className="theme-btn mon-btn"
+            disabled={busy !== null} onClick={() => run(name)}
+            title={note}>
+            {busy === name ? 'Запускаю…' : label}
+          </button>
+        ))}
+        {msg && (
+          <span className={msg.kind === 'ok' ? 'mon-ok' : 'mon-err'}
+            role="status">{msg.text}</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// Капча-очередь (events.jsonl waiting_human): вакансии, где движок
+// упёрся в капчу/ручной шаг. Пусто — панели нет (секция не шумит).
+function WaitPanel({ queue }) {
+  if (!queue?.length) return null
+  return (
+    <div className="card mon-wait">
+      <h2>Ждут тебя: {queue.length}</h2>
+      <p className="sub">движок упёрлся в капчу/ручной шаг — открой и
+        реши руками, волна больше не тронет эти вакансии</p>
+      <ul className="mon-wait-list">
+        {queue.map((c) => (
+          <li key={c.vid}>
+            <a href={`https://hh.ru/vacancy/${c.vid}`} target="_blank"
+              rel="noopener noreferrer">
+              {c.title || `hh:${c.vid}`}
+            </a>
+            <span className="mon-wait-meta">
+              {[c.status, c.ts].filter(Boolean).join(' · ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function Monitor() {
   const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
-    '/api/scores', '/api/ghosts', '/api/followups', '/api/events'])
+    '/api/scores', '/api/ghosts', '/api/followups', '/api/events',
+    '/api/captcha-queue'])
   const [theme, setTheme] = React.useState(() =>
     localStorage.getItem('theme') ||
     (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
@@ -266,6 +347,8 @@ function Monitor() {
             <b>Режим стройки:</b> конвейер откликов выключен — воронка
             и трекер честно пустые. Ингест и оценка работают.
           </div>
+          <ActionPanel />
+          <WaitPanel queue={data['/api/captcha-queue']?.queue} />
           <div className="kpi-row">
             <Tile label="База скана" value={ov.scan.total}
               note="всего записей" />

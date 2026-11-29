@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """dashboard_api.py — локальный JSON-API + раздача собранного фронта.
 
-Stdlib http.server, без новых зависимостей. Порт 8765. Только чтение
-боевых TSV/MD — дашборд ничего не пишет и ничего не отправляет.
+Stdlib http.server, без новых зависимостей. Порт 8765. Чтение боевых
+TSV/MD + управляемые правки пульта (PUT профиля/статусов, POST тактов)
+под CSRF-гвардом; в браузер ничего боевого не отправляется.
 
 Свежесть производного индекса: на старте и перед каждым /api-запросом
 reindex.ensure_fresh() — при свежем индексе это лишь mtime-проверка
@@ -34,14 +35,28 @@ Python-процессом).
   /api/job/<key>   — карточка целиком: все поля + jd_text + report +
                      timeline; ?fetch_jd=1 при отсутствии JD тянет его
                      SSR-швом evaluate.fetch_jd_to_archive в jds/
-  /api/profile     — страница профиля: who (profile.yml, резюме масками),
-                     creds (маски, полные значения НЕ отдаются), boards
-                     (реестр скана + engine.yml), queries (hh/rabota)
-  PUT /api/profile/creds|boards|queries — правка конфигов через
-                     core/profile_admin.py (secrets.yml/engine.yml —
-                     merge одной ветки, журнал data/profile-actions.log);
-                     ВСЕ PUT — под CSRF-гвардом _same_site (как fetch_jd),
+  /api/profile     — страница профиля: who (profile.yml, резюме масками;
+                     tg/phone — engine-personal.yml answers), creds (маски,
+                     полные значения НЕ отдаются), boards (реестр скана +
+                     engine.yml), queries (hh/rabota)
+  PUT /api/profile/creds|boards|queries|candidate — правка конфигов через
+                     core/profile_admin.py (secrets.yml/engine.yml/
+                     profile.yml/engine-personal.yml — merge одной ветки,
+                     журнал data/profile-actions.log); ВСЕ PUT — под
+                     CSRF-гвардом _same_site (как fetch_jd),
                      не-сайт-источник → 403, неизвестный ключ/борд → 400
+  PUT /api/job/<key>/status — статус заявки каноническим писателем
+                     core/tracker.py (set_status source='ui'); заявки нет
+                     в трекере — строка создаётся (add_row с URL-маркером);
+                     статус обязан быть из templates/states.yml; индекс НЕ
+                     пересобирается — ленивая свежесть на следующем GET
+  POST /api/action/scan|liveness — такты пульта: subprocess ядра
+                     (core/scan.py / core/check_liveness.py), rate-limit
+                     1/мин на действие, лог data/profile-actions.log +
+                     stdout ребёнка → data/action-<имя>.log; гварды те же
+                     (Host + CSRF), частый повтор → 429
+  /api/captcha-queue — капча-очередь hh: events.jsonl waiting_human
+                     (read-only, [{vid, status, title, ts}])
 
 Запуск: python core/dashboard_api.py [порт]
 """
@@ -50,6 +65,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -70,6 +86,8 @@ from core import tracker
 from core.stats import funnel, velocity
 from core.detect_reposts import find_clusters
 from core.store import ScanHistory
+from engine.core import bootstrap
+from engine.core.events import Events
 
 DIST = BASE / "dashboard" / "dist"
 BUILD_HINT = "собери фронт: cd dashboard && npm run build"
@@ -300,6 +318,23 @@ def triage_counts() -> dict:
 
 JOBS_PAGE = 24                                  # страница витрины (план)
 _JOB_ROUTE = re.compile(r"^/api/job/([^/]+)$")  # параметрический роут карточки
+# PUT-статус заявки и POST-такты пульта (спека 2026-11-29 pult-design)
+_JOB_STATUS_ROUTE = re.compile(r"^/api/job/([^/]+)/status$")
+_ACTION_ROUTE = re.compile(r"^/api/action/([a-z_]+)$")
+
+# Такты пульта: имя действия → скрипт от корня репо. Запуск — отдельным
+# процессом (Popen, cwd=BASE), stdout/stderr ребёнка — data/action-<имя>.log
+ACTIONS = {
+    "scan": "core/scan.py",
+    "liveness": "core/check_liveness.py",
+}
+ACTION_MIN_PAUSE = 60.0            # rate-limit: не чаще 1/мин на действие
+_ACTION_LAST: dict[str, float] = {}  # имя → monotonic-ts последнего запуска
+_ACTION_LOCK = threading.Lock()    # check-and-set таймера атомарен
+
+
+class RateLimited(Exception):
+    """Действие уже запускалось в окне rate-limit (HTTP 429)."""
 
 # Пользовательские группы статусов (план human-ui / rm-lang): ключ — имя
 # группы для status= в /api/jobs и фронта, значение — внутренние коды
@@ -594,10 +629,114 @@ def put_profile_queries(body: dict) -> dict:
     return profile_admin.put_queries(board.strip(), queries)
 
 
+def put_profile_candidate(body: dict) -> dict:
+    """PUT /api/profile/candidate {field, value} → {ok}.
+
+    Whitelist и валидация — profile_admin.put_candidate (name/city/
+    salary_floor/remote_only → profile.yml; tg/phone → engine-personal).
+    """
+    field, value = body.get("field"), body.get("value")
+    if not isinstance(field, str) or not field.strip():
+        raise ValueError("candidate: field — непустая строка")
+    return profile_admin.put_candidate(field.strip(), value)
+
+
+def put_job_status(job_key: str, body: dict,
+                   db_path: Path | None = None) -> dict | None:
+    """PUT /api/job/<key>/status {status, note} → {ok, num, status}.
+
+    Канонический писатель — core/tracker.py: заявки с tracker_num меняем
+    set_status'ом (source='ui'), вакансии без заявки заводим add_row'ом
+    (URL-маркер в Notes сшьёт строку с индексом при пересборке). Статус —
+    только из templates/states.yml. None — ключа нет в индексе (→ 404).
+    Индекс сознательно НЕ пересобираем: ленивая свежесть ближайшего GET
+    подхватит изменившийся applications.md.
+    """
+    status = body.get("status")
+    states = tracker._states()
+    if not isinstance(status, str) or status not in states:
+        raise ValueError(f"неканонический статус {status!r}; "
+                         f"канон: {list(states)}")
+    note = body.get("note") or ""
+    if not isinstance(note, str):
+        raise ValueError("note — строка")
+    note = note.strip()[:300]
+    p = reindex.DB_PATH if db_path is None else Path(db_path)
+    if not p.exists():  # чистый клон без индекса — заявки заводить нечем
+        return None
+    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
+    try:
+        row = con.execute(
+            "SELECT tracker_num, title, company, url, score FROM jobs "
+            "WHERE job_key = ?", (job_key,)).fetchone()
+    finally:
+        con.close()
+    if row is None:
+        return None
+    tracker_num, title, company, url, score = row
+    num = str(tracker_num or "").strip()
+    if num.isdigit():
+        num = int(num)
+    else:
+        # вакансия ещё не заведена в трекер: строка создаётся каноническим
+        # писателем (source='ui' → стартовый статус evaluated, который
+        # следующим же set_status'ом переводится в целевой)
+        num = tracker.add_row(
+            company or title or job_key, title or "—",
+            f"{score:g}/5" if isinstance(score, (int, float)) else "—",
+            "ui", url=url or "")
+    if not tracker.set_status(num, status, source="ui", note=note):
+        raise ValueError(f"заявки #{num} нет в трекере — индекс протух; "
+                         "открой карточку ещё раз и повтори")
+    return {"ok": True, "num": num, "status": status}
+
+
+def start_action(name: str, base: Path | None = None) -> dict:
+    """POST /api/action/<name> → {started, pid}: такт пульта отдельным
+    процессом (спека pult-design: скан/актуальность — длинные, API не
+    ждёт). Rate-limit 1/мин на действие (модульный таймер под локом),
+    запуск пишется в журнал data/profile-actions.log, вывод ребёнка —
+    data/action-<имя>.log (append). Неизвестное действие → KeyError →404.
+    """
+    script = ACTIONS.get(name)
+    if script is None:
+        raise KeyError(name)
+    now = time.monotonic()
+    with _ACTION_LOCK:
+        if now - _ACTION_LAST.get(name, 0.0) < ACTION_MIN_PAUSE:
+            raise RateLimited(f"«{name}» уже запускался — не чаще "
+                              "1 раза в минуту")
+        _ACTION_LAST[name] = now
+    root = BASE if base is None else Path(base)
+    out = root / "data" / f"action-{name}.log"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("a", encoding="utf-8") as log:
+        proc = subprocess.Popen([sys.executable, str(root / script)],
+                                cwd=str(root), stdout=log,
+                                stderr=subprocess.STDOUT)
+    profile_admin._log_action(root, "action", f"{name} started "
+                                              f"pid={proc.pid}")
+    return {"started": True, "pid": proc.pid}
+
+
+def captcha_queue(events_path: Path | None = None) -> list:
+    """Капча-очередь hh: events.jsonl → waiting_human, только чтение
+    (локов нет — журнал append-only, читаем строку за строкой). Семантика
+    движка (engine.core.events): last-wins по vid среди статусов
+    need_human/blocked/captcha/anti_ai, платформа — hh."""
+    p = bootstrap.EVENTS_PATH if events_path is None else Path(events_path)
+    if not p.exists():  # чистый клон — очередь пуста, файл не создаём
+        return []
+    return [{"vid": str(r.get("vid") or ""), "status": r.get("status") or "",
+             "title": r.get("title") or "", "ts": r.get("ts") or ""}
+            for r in Events(p).waiting_human("hh")]
+
+
 PUT_ROUTES = {
     "/api/profile/creds": put_profile_creds,
     "/api/profile/boards": put_profile_boards,
     "/api/profile/queries": put_profile_queries,
+    "/api/profile/candidate": put_profile_candidate,
 }
 
 
@@ -632,6 +771,7 @@ def build_routes() -> dict:
         "/api/followups": lambda q: {"due": tracker.due_followups()},
         "/api/events": lambda q: {"events": ledger_tail()},
         "/api/index/stats": lambda q: index_stats(),
+        "/api/captcha-queue": lambda q: {"queue": captcha_queue()},
     }
 
 
@@ -685,17 +825,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send(500, {"error": str(e)[:200]})
 
     def do_PUT(self):
-        """Правки профиля (creds/boards/queries) — меняют конфиги на диске,
-        поэтому ВСЕ PUT под CSRF-гвардом _same_site (как fetch_jd):
-        кросс-сайтовая стрелка чужого сайта → 403 до чтения тела.
-        Host-гвард _host_ok — тот же первый рубеж, что в GET."""
+        """Правки профиля (creds/boards/queries/candidate) и статусов
+        заявок — меняют файлы на диске, поэтому ВСЕ PUT под CSRF-гвардом
+        _same_site (как fetch_jd): кросс-сайтовая стрелка чужого сайта →
+        403 до чтения тела. Host-гвард _host_ok — первый рубеж, как в GET."""
         if not self._host_ok():
             self._send(403, {"error": "Host не 127.0.0.1/localhost —"
                                       " запрос отклонён"})
             return
         path = urlsplit(self.path).path.rstrip("/") or "/"
-        fn = PUT_ROUTES.get(path)
-        if fn is None:
+        m = _JOB_STATUS_ROUTE.match(path)
+        fn = None if m else PUT_ROUTES.get(path)
+        if fn is None and m is None:
             self._send(404, {"error": f"нет роута {path}"})
             return
         if not self._same_site():
@@ -711,15 +852,54 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw else {}
             if not isinstance(body, dict):
                 raise ValueError("тело запроса — JSON-объект")
-            self._send(200, fn(body))
+            if m:  # /api/job/<key>/status — параметрический роут
+                res = put_job_status(unquote(m.group(1)), body)
+                if res is None:
+                    key = unquote(m.group(1))
+                    self._send(404, {"error": f"нет вакансии {key}"})
+                else:
+                    self._send(200, res)
+            else:
+                self._send(200, fn(body))
         except ValueError as e:  # валидация/JSON → 400 (неизвестный ключ
             self._send(400, {"error": str(e)[:200]})  # и борд — здесь же)
         except Exception as e:  # прочее (диск/права) — не молча
             self._send(500, {"error": str(e)[:200]})
 
+    def do_POST(self):
+        """Такты пульта (POST /api/action/scan|liveness): subprocess ядра
+        с rate-limit 1/мин. Гварды те же, что у PUT — Host первым рубежом,
+        затем CSRF до чтения тела; тело не разбирается, но вычитывается
+        (keep-alive). Неизвестное действие → 404, частый повтор → 429."""
+        if not self._host_ok():
+            self._send(403, {"error": "Host не 127.0.0.1/localhost —"
+                                      " запрос отклонён"})
+            return
+        path = urlsplit(self.path).path.rstrip("/") or "/"
+        m = _ACTION_ROUTE.match(path)
+        if m is None or unquote(m.group(1)) not in ACTIONS:
+            self._send(404, {"error": f"нет роута {path}"})
+            return
+        if not self._same_site():
+            self._send(403, {"error": "CSRF-гвард: кросс-сайтовый "
+                                      "запрос отклонён"})
+            return
+        try:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length > 0:
+                self.rfile.read(length)
+            self._send(200, start_action(unquote(m.group(1))))
+        except RateLimited as e:  # rate-limit → 429, не 400/500
+            self._send(429, {"error": str(e)[:200]})
+        except Exception as e:  # прочее (спавн/диск) — не молча
+            self._send(500, {"error": str(e)[:200]})
+
     def do_OPTIONS(self):
         """CORS-предзапрос (аудит C-2): allowlist-источнику — эхо ACAO +
-        разрешённые методы/заголовки (браузер иначе не пустит PUT из
+        разрешённые методы/заголовки (браузер иначе не пустит PUT/POST из
         vite preview); чужому Origin — 204 БЕЗ ACAO: сам ответ безвреден,
         а последующий кросс-сайтовый запрос браузер не пропустит."""
         origin = self.headers.get("Origin", "")
@@ -727,7 +907,8 @@ class Handler(BaseHTTPRequestHandler):
         if origin in ALLOWED_ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Methods", "GET, PUT")
+            self.send_header("Access-Control-Allow-Methods",
+                             "GET, PUT, POST")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Content-Length", "0")
         self.end_headers()

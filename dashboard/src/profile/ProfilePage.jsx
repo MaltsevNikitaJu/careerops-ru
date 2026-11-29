@@ -1,8 +1,10 @@
 // ProfilePage.jsx — пульт настроек конвейера (#/profile).
 // Данные: GET /api/profile; изменения — PUT /api/profile/{creds,
-// boards, queries} (контракт — specs/2026-11-28-profile-page.md).
+// boards, queries, candidate} (контракты — specs/2026-11-28-profile-
+// page.md и 2026-11-29-pult-design.md).
 // Пульт, а не источник истины: значение креда целиком никогда не
-// возвращается (GET отдаёт маску), «кто я» — только чтение.
+// возвращается (GET отдаёт маску); «кто я» — просмотр канона,
+// базовые поля кандидата правятся «Данными кандидата» ниже.
 // Подтверждения — инлайн «да/нет» (не window.confirm), успех/ошибка —
 // строкой у действия: 403 → CSRF-текст, сетевой фейл → «API недоступен».
 import React from 'react'
@@ -208,6 +210,114 @@ function QueriesBox({ board, label, queries, putQueries, hint }) {
   )
 }
 
+// Данные кандидата (пульт, спека 2026-11-29): базовые поля профиля
+// правятся отсюда. name/city/salary_floor/remote_only → profile.yml,
+// tg/phone → engine-personal.yml (анкета откликов). Одна кнопка на
+// форму: PUT уходит только по изменившимся полям, успех/ошибка —
+// инлайн у кнопки (после ошибки страница не перезагружается).
+function CandidateForm({ who, onSaved }) {
+  const init = () => ({
+    name: String(who?.name ?? ''),
+    city: String(who?.city ?? ''),
+    salary_floor: who?.salary_floor ?? '',
+    remote_only: Boolean(who?.remote_only),
+    tg: String(who?.tg ?? ''),
+    phone: String(who?.phone ?? ''),
+  })
+  const [form, setForm] = React.useState(init)
+  const [busy, setBusy] = React.useState(false)
+  const [msg, setMsg] = React.useState(null)
+
+  const setF = (k) => (e) => {
+    setForm((f) => ({
+      ...f,
+      [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
+    }))
+    setMsg(null)
+  }
+
+  const save = async () => {
+    const orig = init()
+    const text = (v) => String(v ?? '').trim()
+    const changes = []
+    for (const f of ['name', 'city', 'tg', 'phone']) {
+      if (text(form[f]) !== text(orig[f])) changes.push([f, text(form[f])])
+    }
+    if (String(form.salary_floor) !== String(orig.salary_floor)) {
+      const n = Number(form.salary_floor)
+      if (!Number.isFinite(n) || n < 0) {
+        setMsg({ kind: 'err', text: 'Минимальная зарплата — число от 0' })
+        return
+      }
+      changes.push(['salary_floor', n])
+    }
+    if (form.remote_only !== orig.remote_only) {
+      changes.push(['remote_only', form.remote_only])
+    }
+    if (changes.length === 0) {
+      setMsg({ kind: 'err', text: 'Нет изменений' })
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      for (const [field, value] of changes) {
+        await put('/api/profile/candidate', { field, value })
+      }
+      setMsg({ kind: 'ok',
+        text: `Сохранено: ${changes.length} ${changes.length === 1 ? 'поле' : 'поля'}` })
+      onSaved(Object.fromEntries(changes))
+    } catch (e) {
+      setMsg({ kind: 'err', text: putErrText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="pf-cand">
+      <label className="pf-cand-field">
+        <span>Имя</span>
+        <input type="text" value={form.name} disabled={busy}
+          aria-label="Имя" onChange={setF('name')} />
+      </label>
+      <label className="pf-cand-field">
+        <span>Город</span>
+        <input type="text" value={form.city} disabled={busy}
+          aria-label="Город" onChange={setF('city')} />
+      </label>
+      <label className="pf-cand-field">
+        <span>Минимальная зарплата, ₽</span>
+        <input type="number" min="0" step="1000"
+          value={form.salary_floor} disabled={busy}
+          aria-label="Минимальная зарплата" onChange={setF('salary_floor')} />
+      </label>
+      <label className="pf-cand-field">
+        <span>Telegram</span>
+        <input type="text" value={form.tg} disabled={busy}
+          aria-label="Telegram" onChange={setF('tg')} />
+      </label>
+      <label className="pf-cand-field">
+        <span>Телефон</span>
+        <input type="tel" value={form.phone} disabled={busy}
+          aria-label="Телефон" onChange={setF('phone')} />
+      </label>
+      <label className="pf-cand-check">
+        <input type="checkbox" checked={form.remote_only} disabled={busy}
+          aria-label="Только удалёнка" onChange={setF('remote_only')} />
+        <span>только удалёнка</span>
+      </label>
+      <div className="pf-cand-save">
+        <button type="button" className="pf-btn" onClick={save}
+          disabled={busy}>
+          {busy ? 'Сохраняю…' : 'Сохранить'}
+        </button>
+        <Msg m={msg} />
+      </div>
+    </div>
+  )
+}
+
 function WhoTile({ label, value, note, mono, small }) {
   return (
     <div className="pf-tile">
@@ -342,8 +452,8 @@ export default function ProfilePage() {
 
           <section className="pf-card">
             <h2>Кто я</h2>
-            <p className="sub">profile.yml — только чтение; правки в файле
-              (это канон профиля, не пульт)</p>
+            <p className="sub">канон профиля: базовые поля правятся в
+              «Данных кандидата» ниже, пороги/каденция — только в файле</p>
             <div className="pf-who">
               <WhoTile label="Имя" value={who?.name || '—'} />
               <WhoTile label="Город" value={who?.city || '—'} />
@@ -353,24 +463,35 @@ export default function ProfilePage() {
                 value={who?.remote_only ? 'только удалёнка' : 'не обязательна'} />
               <WhoTile label="Пороги скора" value={dictRu(who?.thresholds)}
                 mono small />
-              <WhoTile label="Каденция follow-up"
+              <WhoTile label="Каденция напоминаний"
                 value={dictRu(who?.cadence)} note="дни" mono small />
               <WhoTile label="Резюме hh" mono small
-                value={`front ${resumes.front_masked || '—'} · `
-                  + `full ${resumes.full_masked || '—'}`}
+                value={`фронтенд ${resumes.front_masked || '—'} · `
+                  + `фулстек ${resumes.full_masked || '—'}`}
                 note="маски: первые 6 символов" />
               <WhoTile label="cv.md"
                 value={who?.cv_exists ? 'есть' : 'нет'}
                 note="база для тайлоренных CV" />
             </div>
           </section>
+
+          <section className="pf-card">
+            <h2>Данные кандидата</h2>
+            <p className="sub">имя/город/флор/удалёнка — config/profile.yml,
+              Telegram/телефон — config/engine-personal.yml (анкета
+              откликов); «Сохранить» шлёт только изменившиеся поля</p>
+            <CandidateForm who={who}
+              onSaved={(patch) => setData((d) => (d
+                ? { ...d, who: { ...d.who, ...patch } } : d))} />
+          </section>
         </>
       )}
 
       <footer className="f">
         настройки: config/profile.yml · config/engine.yml ·
-        config/secrets.yml (маски) — через core/dashboard_api.py ·
-        каждое изменение пишется в data/profile-actions.log
+        config/engine-personal.yml · config/secrets.yml (маски) —
+        через core/dashboard_api.py · каждое изменение пишется в
+        data/profile-actions.log
       </footer>
     </div>
   )

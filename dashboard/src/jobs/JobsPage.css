@@ -275,6 +275,27 @@
   line-height: 1.55;
 }
 
+/* Управление статусом (пульт): селект + заметка + кнопка */
+.jb-st {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+}
+.jb-st select, .jb-st input {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-primary); border-radius: 8px; padding: 5px 10px;
+  font: inherit; font-size: 13px;
+}
+.jb-st select { flex: none; }
+.jb-st input { flex: 1 1 220px; min-width: 160px; }
+.jb-st select:focus-visible, .jb-st input:focus-visible {
+  outline: 2px solid var(--series-1); outline-offset: 1px;
+}
+.jb-st select:disabled, .jb-st input:disabled { opacity: 0.55; }
+.jb-st input::placeholder { color: var(--text-muted); }
+.jb-st-btn { padding: 6px 14px; }
+.jb-st-btn:disabled { opacity: 0.6; cursor: wait; }
+.jb-st-ok { color: var(--good); font-size: 12px; }
+.jb-st-err { color: var(--warn-ink); font-size: 12px; }
+
 /* Итог оценки (Machine Summary отчёта) */
 .jb-report {
   display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;

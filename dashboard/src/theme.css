@@ -117,6 +117,29 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   color: var(--text-muted); font-size: 12.5px; padding: 8px 0 14px;
 }
 
+/* ── пульт действий + капча-очередь (монитор, спека 29.11) ──────────── */
+.mon-actions {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  padding-bottom: 8px;
+}
+.mon-btn { font-size: 13px; }
+.mon-btn:disabled { opacity: 0.55; cursor: wait; }
+.mon-ok { color: var(--good); font-size: 12.5px; }
+.mon-err { color: var(--warn-ink); font-size: 12.5px; }
+.mon-wait-list {
+  list-style: none; margin: 0 0 8px; padding: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.mon-wait-list li {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  font-size: 13px;
+}
+.mon-wait-list a { color: var(--series-1); }
+.mon-wait-meta {
+  color: var(--text-muted); font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 .chart-tip {
   background: var(--surface-1); border: 1px solid var(--border);
   border-radius: 8px; padding: 8px 10px; font-size: 12.5px;

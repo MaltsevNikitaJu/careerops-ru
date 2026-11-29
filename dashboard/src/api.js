@@ -20,15 +20,33 @@ export async function get(path) {
   return r.json()
 }
 
-// PUT с JSON-телом (профиль-пульт: creds/boards/queries). Ошибка
-// несёт статус (e.status: 403 CSRF-гвард и т.п.) и текст error из
-// тела, если бэк его прислал, — страница показывает внятный инлайн,
-// а не сырой fetch-мусор.
+// PUT с JSON-телом (профиль-пульт: creds/boards/queries/candidate,
+// статусы заявок). Ошибка несёт статус (e.status: 403 CSRF-гвард и
+// т.п.) и текст error из тела, если бэк его прислал, — страница
+// показывает внятный инлайн, а не сырой fetch-мусор.
 export async function put(path, body) {
   const r = await fetch(`${BASE}${path}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+  })
+  if (!r.ok) {
+    let detail = ''
+    try { detail = String((await r.json())?.error || '') } catch { /* тело не JSON */ }
+    const e = new Error(`${path}: ${r.status}${detail ? ` — ${detail}` : ''}`)
+    e.status = r.status
+    throw e
+  }
+  return r.json()
+}
+
+// POST с JSON-телом (такты пульта: /api/action/scan|liveness) — та же
+// семантика ошибок, что у put() (429 rate-limit тоже приходит текстом).
+export async function post(path, body) {
+  const r = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
   })
   if (!r.ok) {
     let detail = ''
