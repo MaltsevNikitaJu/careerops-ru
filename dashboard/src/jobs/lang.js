@@ -75,6 +75,16 @@ export const DECISION_TONE = {
   strong_apply: 'good', apply: 'good', maybe: 'warn', skip: 'muted',
 }
 
+// Человеческие названия решений (вместо сырых кодов strong_apply/apply/...)
+export const DECISION_RU = {
+  strong_apply: 'Рекомендуем откликнуться',
+  apply: 'Стоит откликнуться',
+  maybe: 'Под сомнением',
+  skip: 'Не откликаться',
+  research_first: 'Сначала изучить',
+}
+export const decisionRu = (d) => DECISION_RU[d] ?? d
+
 // Русское склонение: pluralRu(1, 'вакансия', 'вакансии', 'вакансий').
 export function pluralRu(n, one, few, many) {
   const a = Math.abs(n) % 100

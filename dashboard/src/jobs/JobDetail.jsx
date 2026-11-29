@@ -5,7 +5,7 @@
 import React from 'react'
 import { get } from '../api.js'
 import { PORTAL_RU, StatusChip, ScoreChip } from './JobsPage.jsx'
-import { DECISION_TONE, normalizeJd, formatSalary, questionsOf }
+import { DECISION_TONE, decisionRu, normalizeJd, formatSalary, questionsOf }
   from './lang.js'
 import './JobsPage.css'
 
@@ -110,7 +110,7 @@ export default function JobDetail({ jobKey }) {
                 <ScoreChip score={j.score} />
                 {j.decision && (
                   <span className={`jb-chip jb-decision tone-${DECISION_TONE[j.decision] ?? 'neutral'}`}>
-                    {j.decision}
+                    {decisionRu(j.decision)}
                   </span>
                 )}
                 {j.tracker_num && (
@@ -148,7 +148,7 @@ export default function JobDetail({ jobKey }) {
               <h3>Таймлайн статусов</h3>
               {(j.timeline?.length ?? 0) === 0 ? (
                 <p className="jb-d-note">
-                  событий в ledger по этой заявке нет
+                  событий по этой заявке нет
                 </p>
               ) : (
                 <ul className="jb-tl">
@@ -208,7 +208,7 @@ export default function JobDetail({ jobKey }) {
                 <div className="jb-report">
                   <span className="jb-report-score">{j.report.score}</span>
                   <span className={`jb-chip jb-decision tone-${DECISION_TONE[j.report.decision] ?? 'neutral'}`}>
-                    {j.report.decision}
+                    {decisionRu(j.report.decision)}
                   </span>
                   <span className="jb-tag">отчёт #{j.report.num}</span>
                 </div>
