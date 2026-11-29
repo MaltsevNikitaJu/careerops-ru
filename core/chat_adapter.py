@@ -67,31 +67,37 @@ def _is_date_line(s: str) -> bool:
 # Табы-фильтры wrapper-tab_filter_{all,invitation,interview,hired,awaiting}
 # — канонические группы hh; мы читаем вкладку «все» по умолчанию.
 JS_NEGOTIATIONS_ROWS = """() => {
-    const txt = e => (e && (e.innerText || '')).trim();
-    const rowOf = v => {
-        let el = v;
-        while (el && el !== document.body) {
-            if (el.querySelector('[data-qa="negotiations-item-company"]'))
-                return el;
-            el = el.parentElement;
-        }
-        return document.body;
-    };
+    const txt = e => (e && (e.innerText || e.textContent) || '').trim();
+    // Простая стратегия: итерируем [data-qa=negotiations-item],
+    // внутри каждого ищем все нужные поля
     return [...document.querySelectorAll(
-        '[data-qa="negotiations-item-vacancy"]')].map(v => {
-        const row = rowOf(v);
-        const tag = row.querySelector(
-            '.negotiations-tag, [data-qa~="negotiations-tag"]');
+        '[data-qa="negotiations-item"]')].map(item => {
+        const vac = item.querySelector(
+            '[data-qa="negotiations-item-vacancy"]');
+        if (!vac) return null;
+        const company = item.querySelector(
+            '[data-qa="negotiations-item-company"]');
+        const date = item.querySelector(
+            '[data-qa="negotiations-item-date"]');
+        // tag: любой элемент с data-qa содержащим negotiations-tag
+        let tag = null;
+        for (const el of item.querySelectorAll('*')) {
+            const qa = el.getAttribute('data-qa') || '';
+            if (qa.includes('negotiations-tag')) { tag = el; break; }
+        }
+        const chat = item.querySelector('[data-qa="open_chat"]') ||
+            item.querySelector('[data-qa*="open_chat"]');
         return {
-            vacancy_title: txt(v),
-            company: txt(row.querySelector(
-                '[data-qa="negotiations-item-company"]')),
-            date_text: txt(row.querySelector(
-                '[data-qa="negotiations-item-date"]')),
-            status_tag_text: txt(tag),
-            has_chat_link: !!row.querySelector('[data-qa~="open_chat"]')
+            vacancy_title: txt(vac),
+            company: txt(company),
+            date_text: txt(date),
+            status_tag_text: tag ? (txt(tag) ||
+                (tag.getAttribute('data-qa') || '')
+                    .replace('negotiations-tag', '')
+                    .replace('negotiations-item-', '').trim()) : '',
+            has_chat_link: !!chat
         };
-    });
+    }).filter(Boolean);
 }"""
 
 # Статус-тег → наш статус (по тексту; разведка: «Собеседование» и др.)
@@ -100,6 +106,11 @@ STATUS_BY_TAG = (
     ("приглашение", "responded"),
     ("оффер", "offer"),
     ("офер", "offer"),
+    ("отказ", "rejected"),
+    ("отклонён", "rejected"),
+    ("просмотрен", "responded"),
+    ("не выбран", "rejected"),
+    ("discard", "discarded"),
 )
 
 
