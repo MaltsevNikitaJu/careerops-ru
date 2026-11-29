@@ -8,6 +8,7 @@ import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
 import ProfilePage from './profile/ProfilePage.jsx'
+import { statusRu, decisionRu } from './jobs/lang.js'
 
 function useHashRoute() {
   const [h, setH] = React.useState(() => window.location.hash)
@@ -95,8 +96,8 @@ function SourcesCard({ s }) {
   return (
     <div className="card">
       <h2>Источники</h2>
-      <p className="sub">всего записей в scan-history по борду;
-        в скобках — живые (added)</p>
+      <p className="sub">всего записей в истории сканирования по борду;
+        в скобках — живые (добавлено)</p>
       <ResponsiveContainer width="100%" height={190}>
         <BarChart data={rows} layout="vertical" margin={{
           top: 0, right: 44, bottom: 0, left: 0 }}>
@@ -131,8 +132,8 @@ function ScoresCard({ s }) {
   return (
     <div className="card">
       <h2>Скоры отчётов</h2>
-      <p className="sub">оценка A–G; пороги: 4.5 strong_apply ·
-        4.0 apply · 3.5 maybe · 3.0 skip</p>
+      <p className="sub">оценка A–G; пороги: ≥4.5 — обязательный отклик ·
+        4.0 — откликнуться · 3.5 — под сомнением · 3.0 — пропустить</p>
       {rows.length === 0
         ? <div className="empty">отчётов пока нет</div>
         : <ResponsiveContainer width="100%" height={186}>
@@ -151,7 +152,7 @@ function ScoresCard({ s }) {
               <ReferenceLine key={t} x={t} stroke="var(--axis)"
                 strokeDasharray="3 3" />
             ))}
-            <Bar dataKey="v" name="score" fill="var(--series-1)"
+            <Bar dataKey="v" name="скор" fill="var(--series-1)"
               barSize={16} radius={[0, 4, 4, 0]}>
               <LabelList dataKey="v" position="right" style={{
                 fill: 'var(--text-secondary)', fontSize: 12 }} />
@@ -160,10 +161,10 @@ function ScoresCard({ s }) {
         </ResponsiveContainer>}
       {rows.length > 0 && (
         <table className="tbl">
-          <thead><tr><th>Отчёт</th><th>Score</th><th>Решение</th></tr></thead>
+          <thead><tr><th>Отчёт</th><th>Скор</th><th>Решение</th></tr></thead>
           <tbody>{(s?.reports ?? []).map((r) => (
             <tr key={r.num}><td>#{r.num} {r.slug}</td><td>{r.score}</td>
-              <td>{r.decision}</td></tr>
+              <td>{decisionRu(r.decision)}</td></tr>
           ))}</tbody>
         </table>)}
     </div>
@@ -175,7 +176,7 @@ function TimelineCard({ s }) {
   return (
     <div className="card">
       <h2>Ингест по дням</h2>
-      <p className="sub">новые записи scan-history за день скана</p>
+      <p className="sub">новые записи истории сканирования за день скана</p>
       {days.length === 0
         ? <div className="empty">сканов пока не было</div>
         : <ResponsiveContainer width="100%" height={170}>
@@ -187,7 +188,8 @@ function TimelineCard({ s }) {
               tickLine={false} />
             <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }}
               axisLine={false} tickLine={false}
-              tickFormatter={(v) => (v >= 1000 ? `${v / 1000}K` : v)} />
+              tickFormatter={(v) => (v >= 1000
+                ? `${v / 1000} тыс.` : v)} />
             <Tooltip content={<Tip />} />
             <defs>
               <linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
@@ -238,8 +240,7 @@ function Monitor() {
     <div className="app">
       <div className="topbar">
         <h1>careerops-ru · монитор</h1>
-        <span className="sub">ADVISORY ONLY — числа для решений,
-          не приказы</span>
+        <span className="sub">числа для решений, не приказы</span>
         <span className="spacer" />
         <a className="theme-btn" href="#/jobs"
           style={{ textDecoration: 'none', display: 'inline-block' }}>
@@ -307,11 +308,11 @@ function Monitor() {
                 <td>{f.raw}</td></tr>
             ))}
             empty="просроченных напоминаний нет" />
-          <TableCard title="События трекера" sub="ledger (последние)"
+          <TableCard title="События трекера" sub="журнал событий (последние)"
             head={['#', 'Дата', 'Из', 'В']}
             rows={(data['/api/events']?.events ?? []).map((e, i) => (
               <tr key={i}><td>{e.num}</td><td>{e.date}</td>
-                <td>{e.from}</td><td>{e.to}</td></tr>
+                <td>{statusRu(e.from)}</td><td>{statusRu(e.to)}</td></tr>
             ))}
             empty="событий нет — конвейер выключен (стройка)" />
         </>

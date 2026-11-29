@@ -1,5 +1,7 @@
 # Шаблон профиля. Скопируй в config/profile.yml и заполни своими данными.
 # profile.yml в .gitignore — персональные данные не попадают в git.
+# Заглушки валидны по ФОРМЕ (hex-длины, ключи) — их проходит validate.py
+# чистого клона; содержимое замени своим.
 
 candidate:
   full_name: "Иван Иванов"
@@ -10,10 +12,10 @@ candidate:
   city: "Город"
   birth_date: "1900-01-01"
   years_of_experience: 1
-  hh_resume_frontend: "xxxxxxxx"    # id резюме hh (Frontend)
-  hh_resume_fullstack: "yyyyyyyy"   # id резюме hh (Fullstack)
-  hh_resume_front: "EXAMPLE_HEX_RESUME_ID"    # полный hex-id (движок откликов)
-  hh_resume_full: "EXAMPLE_HEX_RESUME_ID"     # полный hex-id (движок откликов)
+  hh_resume_frontend: "aaaaaaaa"    # EXAMPLE-заглушка: hex-id резюме hh (Frontend)
+  hh_resume_fullstack: "bbbbbbbb"   # EXAMPLE-заглушка: hex-id резюме hh (Fullstack)
+  hh_resume_front: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"    # EXAMPLE: полный hex-id (движок откликов)
+  hh_resume_full: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"     # EXAMPLE: полный hex-id (движок откликов)
 
 target_roles:
   primary:
@@ -35,10 +37,12 @@ narrative:
 compensation:
   currency: RUB
   minimum: 100000            # флор: ниже — не откликаться (dealbreaker)
+  target_range: [140000, 180000]
 
 score_thresholds:
   strong_apply: 4.5
   apply: 4.0
+  triage_pass: 3.75
   maybe: 3.5
   skip: 3.0
 
@@ -46,6 +50,18 @@ followup_cadence:
   units: days
   first: 7
   repeat: 7
+  applied_first: 7           # первый пин после отклика (дней)
+  applied_subsequent: 7      # каденция повторных пинов
+  applied_max: 2             # всего пинов на заявку
 
 location:
   remote_only: true
+  relocation: false
+  calls: false
+
+hard_dealbreakers:
+  - "Офис/гибрид без удалёнки"
+  - "Компенсация ниже флора"
+  - "Стек не пересекается с целевым"
+  - "Кадровое агентство без внятного заказа"
+  - "Шаблонная вакансия без требований"

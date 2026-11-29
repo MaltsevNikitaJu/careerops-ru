@@ -69,6 +69,27 @@ SECRETS_HEADER = (
     "# secrets.yml — управляется профилем UI (см. examples/); вне git.\n"
     "# Полные значения не отдаются API — только маски (последние 4 симв).\n"
 )
+# engine-personal.yml вне git И без копии в git-истории (только шаблон
+# examples/) — при правке с пульта yaml-дамп снимает комментарии файла;
+# шапка отправляет за полной версией к шаблону
+PERSONAL_HEADER = (
+    "# engine-personal.yml — правится пультом профиля (ветка answers);\n"
+    "# вне git. Полный шаблон с подсказками — examples/engine-personal.yml\n"
+    "# (комментарии исходника при машинной записи не сохраняются).\n"
+)
+
+# Кандидат: редактируемые поля пульта (спека 2026-11-29 pult-design).
+# name/city/salary_floor/remote_only — profile.yml (канон: их читают
+# evaluate и воронка), tg/phone — engine-personal.yml personal.answers.*
+# (анкета hh-воркера берёт их оттуда — engine/hh_worker._answers).
+CANDIDATE_LABELS = {
+    "name": "Имя",
+    "city": "Город",
+    "salary_floor": "Минимальная зарплата",
+    "remote_only": "Только удалёнка",
+    "tg": "Telegram",
+    "phone": "Телефон",
+}
 
 # Сериализация правок конфигов: PUT редки, но сервер многопоточный —
 # read-modify-write + журнал под одним локом, затереть ветку гонкой нельзя

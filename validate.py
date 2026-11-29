@@ -13,6 +13,7 @@ BASE = Path(__file__).parent
 sys.path.insert(0, str(BASE))
 
 FAILS = []
+SKIPS = []
 
 
 def check(name, fn):
@@ -20,6 +21,11 @@ def check(name, fn):
         r = fn()
         if r is True or r is None:
             print(f"  ✓ {name}")
+        elif isinstance(r, str) and r.startswith("SKIP"):
+            # осознанный пропуск: секции нужны боевые данные, которых на
+            # чистом клоне физически нет (громко печатаем, в FAILS не идёт)
+            print(f"  ○ {name}: {r}")
+            SKIPS.append(name)
         else:
             print(f"  ✗ {name}: {r}")
             FAILS.append(name)
@@ -786,7 +792,10 @@ def t_dashboard_routes():
     for k in ("funnel", "velocity", "pipeline", "scan", "triage",
               "reports", "followups_due", "ghost_clusters"):
         assert k in ov, f"overview без {k}"
-    assert ov["scan"]["total"] > 0, "scan-history пуст"
+    if not ov["scan"]["total"]:
+        # чистый клон: сканы ещё не гонялись — сводка собирается, но
+        # KPI-плотность (total/борды) проверяется только на боевых данных
+        return "SKIP: scan-history пуст — чистый клон без прогонов"
     sc = routes["/api/sources"]({})
     assert "portals" in sc and len(sc["portals"]) >= 5, "бордов < 5"
     return True
@@ -867,7 +876,7 @@ check("uniq-счётчики скана/пайпа + чистый клон бе�
 def t_dashboard_app():
     src = (BASE / "dashboard" / "src" / "App.jsx").read_text(encoding="utf-8")
     css = (BASE / "dashboard" / "src" / "theme.css").read_text(encoding="utf-8")
-    assert "ADVISORY ONLY" in src, "нет дисклеймера"
+    assert "числа для решений" in src, "нет дисклеймера"
     assert "prefers-color-scheme: dark" in css, "нет тёмной темы"
     assert "--series-1" in css and "--ordinal-1" in css, "нет токенов"
     assert "Tooltip" in src, "графики без тултипов"
@@ -990,10 +999,51 @@ def tracked_files() -> list[Path]:
     import subprocess
     # quotepath=false: иначе кириллические имена (АРХИТЕКТУРА.md) приходят
     # octal-escape и файлы молча выпадают из аудита
-    r = subprocess.run(["git", "-c", "core.quotepath=false", "ls-files"],
-                       cwd=BASE, capture_output=True, encoding="utf-8",
-                       check=True)
-    return [BASE / line for line in r.stdout.splitlines() if line]
+    try:
+        r = subprocess.run(["git", "-c", "core.quotepath=false", "ls-files"],
+                           cwd=BASE, capture_output=True, encoding="utf-8",
+                           check=True)
+        return [BASE / line for line in r.stdout.splitlines() if line]
+    except (OSError, subprocess.CalledProcessError):
+        # нет git-репо (git archive / zip-дистрибутив): tracked-набор ==
+        # не-игнорируемые по .gitignore файлы; персональные каталоги
+        # (config/profile.yml, data/, output/, ...) и в обход не аудитим
+        return _ungitted_files()
+
+
+def _ungitted_files() -> list[Path]:
+    import fnmatch
+    pats: list[str] = []
+    gi = BASE / ".gitignore"
+    if gi.exists():
+        for ln in gi.read_text(encoding="utf-8", errors="replace").splitlines():
+            ln = ln.strip()
+            if ln and not ln.startswith("#") and not ln.startswith("!"):
+                pats.append(ln)
+
+    def _ignored(rel: str) -> bool:
+        parts = rel.split("/")
+        for pat in pats:
+            if pat.endswith("/"):          # каталог: матч любой компоненты-пути
+                if pat.rstrip("/") in parts[:-1]:
+                    return True
+            elif "/" in pat:               # привязанный шаблон: весь путь
+                if fnmatch.fnmatch(rel, pat):
+                    return True
+            elif fnmatch.fnmatch(parts[-1], pat) or pat in parts[:-1]:
+                return True
+        return False
+
+    out = []
+    for p in BASE.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(BASE).as_posix()
+        if rel.split("/")[0] in (".git", ".superpowers"):
+            continue
+        if not _ignored(rel):
+            out.append(p)
+    return out
 
 
 def t_no_personal():
@@ -3445,4 +3495,8 @@ print()
 if FAILS:
     print(f"✗✗✗ ПРОВАЛЕНО: {len(FAILS)} — {FAILS}")
     sys.exit(1)
-print("✓✓✓ ВСЁ ВАЛИДНО — фундамент + этапы 0-8")
+if SKIPS:
+    print(f"✓✓✓ ВАЛИДНО — фундамент + этапы 0-8 "
+          f"({len(SKIPS)} SKIP без боевых данных: {SKIPS})")
+else:
+    print("✓✓✓ ВСЁ ВАЛИДНО — фундамент + этапы 0-8")
