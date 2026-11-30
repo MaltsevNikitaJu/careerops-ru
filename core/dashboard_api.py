@@ -327,6 +327,9 @@ _ACTION_ROUTE = re.compile(r"^/api/action/([a-z_]+)$")
 ACTIONS = {
     "scan": "core/scan.py",
     "liveness": "core/check_liveness.py",
+    "wave_dry": ["core/wave.py", "5", "--dry"],
+    "fetch_jds": ["core/fetch_jds.py", "30"],
+    "auto_triage": ["core/auto_triage.py", "--rebuild-index"],
 }
 ACTION_MIN_PAUSE = 60.0            # rate-limit: не чаще 1/мин на действие
 _ACTION_LAST: dict[str, float] = {}  # имя → monotonic-ts последнего запуска
@@ -710,8 +713,13 @@ def start_action(name: str, base: Path | None = None) -> dict:
     root = BASE if base is None else Path(base)
     out = root / "data" / f"action-{name}.log"
     out.parent.mkdir(parents=True, exist_ok=True)
+    # script: str (одиночный) или list (команда с аргументами)
+    if isinstance(script, list):
+        cmd = [sys.executable] + [str(root / script[0])] + script[1:]
+    else:
+        cmd = [sys.executable, str(root / script)]
     with out.open("a", encoding="utf-8") as log:
-        proc = subprocess.Popen([sys.executable, str(root / script)],
+        proc = subprocess.Popen(cmd,
                                 cwd=str(root), stdout=log,
                                 stderr=subprocess.STDOUT)
     profile_admin._log_action(root, "action", f"{name} started "

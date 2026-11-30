@@ -3732,7 +3732,7 @@ def t_pult():
         api.BASE = d
         api._ACTION_LAST.clear()
         try:
-            assert set(api.ACTIONS) == {"scan", "liveness"}
+            assert set(api.ACTIONS) == {"scan", "liveness", "wave_dry", "fetch_jds", "auto_triage"}
             assert api.start_action("scan") == {"started": True, "pid": 777}
             args, kw = calls[-1]
             assert args == [sys.executable, str(d / "core" / "scan.py")], args
@@ -3797,7 +3797,8 @@ def t_pult():
         assert not audit_text("core/dashboard_api.py", src_api), \
             "личное в dashboard_api.py"
         for script in api.ACTIONS.values():
-            assert (BASE / script).is_file(), f"скрипт такта нет: {script}"
+            path = script[0] if isinstance(script, list) else script
+            assert (BASE / path).is_file(), f"скрипт такта нет: {script}"
         assert "def do_POST" in src_api, "нет POST-обработчика тактов"
         dpost = src_api[src_api.index("def do_POST"):src_api.index(
             "def do_OPTIONS")]
