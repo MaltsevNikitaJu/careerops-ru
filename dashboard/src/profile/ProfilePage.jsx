@@ -333,16 +333,6 @@ function WhoTile({ label, value, note, mono, small }) {
 
 export default function ProfilePage() {
   useDocTitle('Профиль · careerops-ru')
-  const [theme, setTheme] = React.useState(() =>
-    localStorage.getItem('theme') ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  React.useEffect(() => {
-    if (theme === 'system') document.documentElement
-      .removeAttribute('data-theme')
-    else document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
-  }, [theme])
-
   const [data, setData] = React.useState(null)
   const [err, setErr] = React.useState(null)
   const [loading, setLoading] = React.useState(true)
@@ -391,19 +381,11 @@ export default function ProfilePage() {
   const resumes = who?.resumes ?? {}
 
   return (
-    <div className="app">
-      <div className="topbar">
-        <h1>careerops-ru · профиль</h1>
+    <>
+      <div className="page-head">
+        <h1>Профиль</h1>
         <span className="sub">пульт настроек: креды, борды,
           запросы, кто я</span>
-        <span className="spacer" />
-        <a className="pf-nav-link" href="#/">Монитор</a>
-        <a className="pf-nav-link" href="#/jobs">Вакансии</a>
-        <a className="pf-nav-link" href="#/arch">Карта архитектуры</a>
-        <button className="theme-btn" onClick={() =>
-          setTheme(theme === 'dark' ? 'light' : 'dark')}>
-          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
-        </button>
       </div>
 
       {err && (
@@ -495,6 +477,6 @@ export default function ProfilePage() {
         через core/dashboard_api.py · каждое изменение пишется в
         data/profile-actions.log
       </footer>
-    </div>
+    </>
   )
 }

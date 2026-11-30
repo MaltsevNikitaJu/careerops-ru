@@ -8,6 +8,7 @@ import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
 import ProfilePage from './profile/ProfilePage.jsx'
+import Shell from './Shell.jsx'
 import { statusRu, decisionRu, useDocTitle } from './jobs/lang.js'
 
 function useHashRoute() {
@@ -47,13 +48,43 @@ function Tip({ active, payload, label }) {
   )
 }
 
-function Tile({ label, value, note }) {
+// Конвейерная лента — подпись монитора: стадии процесса со счётчиками,
+// соединённые потоком. Заменяет v1-плитки (те же числа, но теперь они
+// рассказывают путь вакансии, а не лежат рядом). Числа — пропорциональные
+// (крупный одиночный размер), ru-разрядка.
+const fmt = (n) => (n ?? 0).toLocaleString('ru-RU')
+
+function Conveyor({ ov }) {
+  const stages = [
+    ['Скан', fmt(ov?.scan?.total), 'база скана'],
+    ['Инбокс', fmt(ov?.pipeline?.pending), 'ждут оценки'],
+    ['Прошли', fmt(ov?.pipeline?.processed), 'конвейер'],
+    ['Триаж', fmt(ov?.triage?.total ?? 0), 'вердиктов'],
+    ['Отчёты', fmt(ov?.reports), 'полная оценка'],
+  ]
   return (
-    <div className="tile">
-      <div className="label">{label}</div>
-      <div className="value">{value}</div>
-      {note ? <div className="note">{note}</div> : null}
-    </div>
+    <section className="conveyor" aria-label="Конвейер по стадиям">
+      {stages.map(([label, value, note], i) => (
+        <React.Fragment key={label}>
+          {i > 0 && <span className="cnv-link" aria-hidden="true" />}
+          <div className="cnv-node">
+            <span className="cnv-label">{label}</span>
+            <span className="cnv-value">{value}</span>
+            <span className="cnv-note">{note}</span>
+          </div>
+        </React.Fragment>
+      ))}
+      <div className="cnv-tail">
+        <div className="cnv-mini">
+          <b>{fmt(ov?.ghost_clusters)}</b>
+          <span>повторы вакансий</span>
+        </div>
+        <div className="cnv-mini">
+          <b>{fmt(ov?.followups_due)}</b>
+          <span>напоминания</span>
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -273,8 +304,9 @@ function ActionPanel() {
       <p className="sub">такты идут отдельным процессом; повтор — не чаще
         раза в минуту на действие</p>
       <div className="mon-actions">
-        {ACTIONS_RU.map(([name, label, note]) => (
-          <button key={name} type="button" className="theme-btn mon-btn"
+        {ACTIONS_RU.map(([name, label, note], i) => (
+          <button key={name} type="button"
+            className={i === 0 ? 'btn-solid mon-btn' : 'theme-btn mon-btn'}
             disabled={busy !== null} onClick={() => run(name)}
             title={note}>
             {busy === name ? 'Запускаю…'
@@ -307,7 +339,7 @@ function WaitPanel({ queue }) {
               {c.title || `hh:${c.vid}`}
             </a>
             <span className="mon-wait-meta">
-              {[c.status, c.ts].filter(Boolean).join(' · ')}
+              {[c.status, c.ts].filter(Boolean).join('  ')}
             </span>
           </li>
         ))}
@@ -321,36 +353,13 @@ function Monitor() {
     '/api/scores', '/api/ghosts', '/api/followups', '/api/events',
     '/api/captcha-queue'])
   useDocTitle('Монитор · careerops-ru')
-  const [theme, setTheme] = React.useState(() =>
-    localStorage.getItem('theme') ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  React.useEffect(() => {
-    if (theme === 'system') document.documentElement
-      .removeAttribute('data-theme')
-    else document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
-  }, [theme])
   const ov = data['/api/overview']
   const has = Boolean(ov)
   return (
-    <div className="app">
-      <div className="topbar">
-        <h1>careerops-ru · монитор</h1>
+    <>
+      <div className="page-head">
+        <h1>Монитор</h1>
         <span className="sub">числа для решений, не приказы</span>
-        <span className="spacer" />
-        <a className="theme-btn" href="#/jobs"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Вакансии</a>
-        <a className="theme-btn" href="#/profile"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Профиль</a>
-        <a className="theme-btn" href="#/arch"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Карта архитектуры</a>
-        <button className="theme-btn" onClick={() =>
-          setTheme(theme === 'dark' ? 'light' : 'dark')}>
-          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
-        </button>
       </div>
 
       {err && <div className="banner-off">API недоступен: {err}<br />
@@ -362,24 +371,9 @@ function Monitor() {
             <b>Режим стройки:</b> конвейер откликов выключен — воронка
             и трекер честно пустые. Ингест и оценка работают.
           </div>
+          <Conveyor ov={ov} />
           <ActionPanel />
           <WaitPanel queue={data['/api/captcha-queue']?.queue} />
-          <div className="kpi-row">
-            <Tile label="База скана" value={ov.scan.total}
-              note="всего записей" />
-            <Tile label="Ждут оценки" value={ov.pipeline.pending}
-              note="строк в пайплайне" />
-            <Tile label="Отработаны" value={ov.pipeline.processed}
-              note="прошли конвейер" />
-            <Tile label="Триаж" value={ov.triage.total ?? 0}
-              note="вердиктов" />
-            <Tile label="Отчёты" value={ov.reports}
-              note="полная оценка" />
-            <Tile label="Повторы вакансий" value={ov.ghost_clusters}
-              note="репосты ≤90 дней" />
-            <Tile label="Напоминания" value={ov.followups_due}
-              note="пора отправить" />
-          </div>
           <div className="grid-2">
             <FunnelCard f={ov.funnel} />
             <SourcesCard s={data['/api/sources']} />
@@ -419,7 +413,7 @@ function Monitor() {
         данные: scan-history.tsv · pipeline.md · reports/*.md ·
         status-log.tsv · follow-ups.md — через core/dashboard_api.py
       </footer>
-    </div>
+    </>
   )
 }
 
@@ -428,16 +422,19 @@ export default function App() {
   // #/job/:key — полноэкранный слой над списком (список под ним живёт,
   // фильтры и скролл не теряются при возврате)
   const jobM = route.match(/^#\/job\/([^/]+)/)
-  if (jobM) {
-    return (
-      <>
-        <JobsPage />
-        <JobDetail jobKey={decodeURIComponent(jobM[1])} />
-      </>
-    )
-  }
-  if (route.startsWith('#/jobs')) return <JobsPage />
-  if (route.startsWith('#/profile')) return <ProfilePage />
-  if (route.startsWith('#/arch')) return <ArchitectureMap />
-  return <Monitor />
+  const page = (() => {
+    if (jobM) {
+      return (
+        <>
+          <JobsPage />
+          <JobDetail jobKey={decodeURIComponent(jobM[1])} />
+        </>
+      )
+    }
+    if (route.startsWith('#/jobs')) return <JobsPage />
+    if (route.startsWith('#/profile')) return <ProfilePage />
+    if (route.startsWith('#/arch')) return <ArchitectureMap />
+    return <Monitor />
+  })()
+  return <Shell route={route}>{page}</Shell>
 }

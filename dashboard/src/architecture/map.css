@@ -1,29 +1,29 @@
-/* map.css — стили страницы «Карта архитектуры». Живёт в токенах theme.css. */
+/* map.css — стили страницы «Карта архитектуры». Живёт в токенах theme.css
+   (v2 «спокойная диспетчерская», см. dashboard/DESIGN.md). */
 
-/* ── узкие экраны ───────────────────────────────────────────────────────── */
+/* ── шапка страницы: заголовок + табы (нав — в Shell) ──────────────────── */
+.am-head { margin-bottom: 14px; }
 @media (max-width: 720px) {
-  .am-app .topbar { flex-wrap: wrap; row-gap: 8px; }
-  .am-app .topbar .sub { display: none; }
-  .am-app .topbar h1 { font-size: 16px; }
+  .am-head { row-gap: 8px; }
+  .am-head .sub { display: none; }
+  .am-head h1 { font-size: 17px; }
 }
-
-/* ── верхняя панель ─────────────────────────────────────────────────────── */
-.am-back {
-  color: var(--text-secondary); font-size: 13px; text-decoration: none;
-  border: 1px solid var(--border); background: var(--surface-1);
-  border-radius: 8px; padding: 4px 10px;
-}
-.am-back:hover { color: var(--text-primary); }
-.am-tabs { display: flex; gap: 4px; margin-right: 8px; }
+.am-tabs { display: flex; gap: 4px; }
 .am-tab {
   border: 1px solid var(--border); background: var(--surface-1);
-  color: var(--text-secondary); border-radius: 8px; padding: 5px 12px;
-  font: inherit; font-size: 13px; cursor: pointer;
+  color: var(--text-secondary); border-radius: var(--r-sm);
+  padding: 5px 12px; font: 500 13px var(--font-ui); cursor: pointer;
+  transition: color 120ms var(--ease-out), border-color 120ms var(--ease-out),
+    transform 120ms var(--ease-out);
 }
-.am-tab:hover { color: var(--text-primary); }
+.am-tab:hover { color: var(--text-primary); border-color: var(--border-strong); }
+.am-tab:active { transform: scale(0.97); }
+.am-tab:focus-visible {
+  outline: 2px solid var(--signal); outline-offset: 1px;
+}
 .am-tab.am-on {
-  color: var(--text-primary); background: var(--series-1-wash);
-  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+  color: var(--text-primary); background: var(--signal-wash);
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
 }
 
 /* ── бейджи ─────────────────────────────────────────────────────────────── */
@@ -34,14 +34,14 @@
 }
 .am-badge.tone-good { color: var(--good);
   border-color: color-mix(in srgb, var(--good) 40%, transparent); }
-.am-badge.tone-info { color: var(--series-1);
-  border-color: color-mix(in srgb, var(--series-1) 40%, transparent); }
+.am-badge.tone-info { color: var(--signal);
+  border-color: color-mix(in srgb, var(--signal) 40%, transparent); }
 .am-badge.tone-warn { color: var(--warn-ink);
   border-color: color-mix(in srgb, var(--warn-ink) 40%, transparent); }
 .am-badge.tone-muted { color: var(--text-muted); }
 i.am-lg-dot, .am-dot { }
 .am-dot.tone-good { fill: var(--good); }
-.am-dot.tone-info { fill: var(--series-1); }
+.am-dot.tone-info { fill: var(--signal); }
 .am-dot.tone-warn { fill: var(--warn-ink); }
 .am-dot.tone-muted { fill: var(--text-muted); }
 
@@ -58,8 +58,8 @@ i.am-lg-dot, .am-dot { }
 }
 .am-cycle-chip:hover { color: var(--text-primary); }
 .am-cycle-chip.am-on {
-  color: var(--text-primary); background: var(--series-1-wash);
-  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+  color: var(--text-primary); background: var(--signal-wash);
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
 }
 .am-cycle-desc {
   flex-basis: 100%; font-size: 12px; color: var(--text-secondary);
@@ -95,9 +95,9 @@ i.am-lg-dot, .am-dot { }
 .am-node { cursor: pointer; outline: none; }
 .am-node .am-node-box { fill: var(--surface-1); stroke: var(--border);
   stroke-width: 1; }
-.am-node .am-node-accent { fill: var(--series-1); }
+.am-node .am-node-accent { fill: var(--signal); }
 .am-node.am-k-store .am-node-box {
-  fill: var(--series-1-wash); stroke: color-mix(in srgb, var(--series-1) 25%, var(--border));
+  fill: var(--signal-wash); stroke: color-mix(in srgb, var(--signal) 25%, var(--border));
 }
 .am-node.am-k-external .am-node-box {
   stroke: var(--warn-ink); stroke-dasharray: 5 3;
@@ -119,9 +119,9 @@ i.am-lg-dot, .am-dot { }
   fill: var(--text-secondary); text-anchor: middle;
 }
 .am-node:hover .am-node-box,
-.am-node:focus-visible .am-node-box { stroke: var(--series-1); stroke-width: 1.6; }
+.am-node:focus-visible .am-node-box { stroke: var(--signal); stroke-width: 1.6; }
 .am-node.am-sel .am-node-box {
-  stroke: var(--series-1); stroke-width: 2;
+  stroke: var(--signal); stroke-width: 2;
 }
 .am-node.am-dim, .am-edge.am-dim { opacity: 0.15; }
 .am-node, .am-edge { transition: opacity 0.25s ease; }
@@ -130,7 +130,7 @@ i.am-lg-dot, .am-dot { }
 .am-edge path { fill: none; stroke: var(--axis); stroke-width: 1.4; }
 .am-edge.am-e-control path { stroke: var(--text-muted); stroke-dasharray: 4 4; }
 .am-edge.am-e-external path { stroke: var(--warn-ink); stroke-dasharray: 5 4; }
-.am-edge.am-hl path { stroke: var(--series-1); stroke-width: 2; }
+.am-edge.am-hl path { stroke: var(--signal); stroke-width: 2; }
 .am-arrow.data { fill: var(--axis); }
 .am-arrow.ctrl { fill: var(--text-muted); }
 .am-arrow.ext { fill: var(--warn-ink); }
@@ -141,7 +141,7 @@ i.am-lg-dot, .am-dot { }
 }
 @media (prefers-reduced-motion: no-preference) {
   .am-edge.am-cycle path {
-    stroke: var(--series-1); stroke-width: 2; stroke-dasharray: 7 5;
+    stroke: var(--signal); stroke-width: 2; stroke-dasharray: 7 5;
     animation: am-flow 0.9s linear infinite;
   }
   @keyframes am-flow { to { stroke-dashoffset: -12; } }
@@ -157,16 +157,16 @@ i.am-lg-dot, .am-dot { }
   margin-right: 5px; vertical-align: -1px; background: var(--surface-1);
   border: 1px solid var(--border);
 }
-.am-lg i.am-lg-store { background: var(--series-1-wash);
-  border-color: color-mix(in srgb, var(--series-1) 25%, var(--border)); }
+.am-lg i.am-lg-store { background: var(--signal-wash);
+  border-color: color-mix(in srgb, var(--signal) 25%, var(--border)); }
 .am-lg i.am-lg-ext { border: 1px dashed var(--warn-ink); }
 .am-lg i.am-lg-board { border-radius: 999px; }
-.am-lg i.am-lg-module { border-left: 3px solid var(--series-1); }
+.am-lg i.am-lg-module { border-left: 3px solid var(--signal); }
 .am-lg i.am-lg-dot {
   width: 7px; height: 7px; border-radius: 999px; border: none; margin-right: 6px;
 }
 .am-lg i.am-lg-dot.tone-good { background: var(--good); }
-.am-lg i.am-lg-dot.tone-info { background: var(--series-1); }
+.am-lg i.am-lg-dot.tone-info { background: var(--signal); }
 .am-lg i.am-lg-dot.tone-warn { background: var(--warn-ink); }
 .am-lg i.am-lg-dot.tone-muted { background: var(--text-muted); }
 .am-lg i.am-lg-e {

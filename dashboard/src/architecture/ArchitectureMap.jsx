@@ -359,14 +359,6 @@ export default function ArchitectureMap() {
   const [sel, setSel] = React.useState(null)
   const [cycle, setCycle] = React.useState(null)
   const [seamFocus, setSeamFocus] = React.useState(null)
-  const [theme, setTheme] = React.useState(() =>
-    localStorage.getItem('theme') ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  React.useEffect(() => {
-    if (theme === 'system') document.documentElement.removeAttribute('data-theme')
-    else document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
-  }, [theme])
 
   const openSeam = (sid) => {
     setSeamFocus(sid)
@@ -378,12 +370,9 @@ export default function ArchitectureMap() {
   }
 
   return (
-    <div className="app am-app">
-      <div className="topbar">
-        <a className="am-back" href="#/">Монитор</a>
-        <a className="am-back" href="#/jobs">Вакансии</a>
-        <a className="am-back" href="#/profile">Профиль</a>
-        <h1>careerops-ru · карта архитектуры</h1>
+    <div className="am-app">
+      <div className="page-head am-head">
+        <h1>Карта архитектуры</h1>
         <span className="sub">стратегическая сессия · v{META.version} · {META.updated}</span>
         <span className="spacer" />
         <div className="am-tabs">
@@ -392,10 +381,6 @@ export default function ArchitectureMap() {
           <button className={`am-tab ${tab === 'roadmap' ? 'am-on' : ''}`}
             onClick={() => setTab('roadmap')}>Дорожная карта</button>
         </div>
-        <button className="theme-btn" onClick={() =>
-          setTheme(theme === 'dark' ? 'light' : 'dark')}>
-          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
-        </button>
       </div>
 
       {tab === 'map'

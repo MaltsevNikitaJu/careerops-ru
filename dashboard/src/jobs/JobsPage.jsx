@@ -105,16 +105,6 @@ function Pager({ page, pages, total, loading, setPage }) {
 }
 
 export default function JobsPage() {
-  const [theme, setTheme] = React.useState(() =>
-    localStorage.getItem('theme') ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  React.useEffect(() => {
-    if (theme === 'system') document.documentElement
-      .removeAttribute('data-theme')
-    else document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
-  }, [theme])
-
   const [portal, setPortal] = React.useState('')
   const [status, setStatus] = React.useState('')
   const [scoreMin, setScoreMin] = React.useState('')
@@ -165,18 +155,10 @@ export default function JobsPage() {
     : 'Вакансии · careerops-ru')
 
   return (
-    <div className="app">
-      <div className="topbar">
-        <h1>careerops-ru · вакансии</h1>
+    <>
+      <div className="page-head">
+        <h1>Вакансии</h1>
         <span className="sub">все вакансии конвейера</span>
-        <span className="spacer" />
-        <a className="jp-nav-link" href="#/">Монитор</a>
-        <a className="jp-nav-link" href="#/profile">Профиль</a>
-        <a className="jp-nav-link" href="#/arch">Карта архитектуры</a>
-        <button className="theme-btn" onClick={() =>
-          setTheme(theme === 'dark' ? 'light' : 'dark')}>
-          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
-        </button>
       </div>
 
       <div className="jb-filters">
@@ -247,6 +229,6 @@ export default function JobsPage() {
         данные: data/index.db — через core/dashboard_api.py ·
         подробности по клику на карточку
       </footer>
-    </div>
+    </>
   )
 }
