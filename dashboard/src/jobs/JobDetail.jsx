@@ -229,6 +229,17 @@ export default function JobDetail({ jobKey }) {
               </section>
             )}
 
+            {j.letter && (
+              <section className="jb-d-sec">
+                <h3>Сопроводительное (ушло работодателю)</h3>
+                <div className="jb-letter">
+                  {/* канон-файл: шапка «# … / - дата…», текст — после --- */}
+                  {j.letter.split('\n---\n').pop().split('\n')
+                    .filter(Boolean).map((p, i) => <p key={i}>{p}</p>)}
+                </div>
+              </section>
+            )}
+
             <section className="jb-d-sec">
               <h3>Таймлайн статусов</h3>
               {(j.timeline?.length ?? 0) === 0 ? (

@@ -260,6 +260,39 @@ def read_profile(root=None) -> dict:
 
 # ---------- правки (PUT /api/profile/*) ----------
 
+def put_threshold(apply_value, root=None) -> dict:
+    """Порог отклика (пульт): profile.yml score_thresholds.apply.
+
+    Гейт-лестница читает порог на каждом такте (короткоживущие процессы
+    gate_runner/воркеров), так что смена применяется со следующей волны.
+    Гварды: число (не bool), диапазон 3.5–4.5 — ниже 3.5 откликать
+    откровенный мусор, выше 4.5 перехлёстывает strong_apply (порядок
+    порогов сохраняем: maybe ≤ triage_pass ≤ apply ≤ strong_apply).
+    """
+    if isinstance(apply_value, bool) or not isinstance(apply_value,
+                                                       (int, float))             or apply_value != apply_value:
+        raise ValueError("apply — число (не bool/строка)")
+    if not 3.5 <= float(apply_value) <= 4.5:
+        raise ValueError("порог отклика — от 3.5 до 4.5")
+    apply_value = round(float(apply_value), 2)
+    r = _root(root)
+    with _WRITE_LOCK:
+        prof = _read_yaml(r, "config/profile.yml")
+        th = dict(prof.get("score_thresholds") or {})
+        th["apply"] = apply_value
+        if float(th.get("strong_apply", 4.5)) < apply_value:
+            th["strong_apply"] = apply_value  # порядок порогов не ломаем
+        if float(th.get("triage_pass", 3.5)) > apply_value:
+            th["triage_pass"] = 3.5
+        prof["score_thresholds"] = th
+        _write_yaml(r, "config/profile.yml", prof,
+                    "# profile.yml — правится пультом профиля (базовые"
+                    " поля кандидата, порог отклика);\n# полный шаблон —"
+                    " examples/profile.example.yml.\n")
+        _log_action(r, "put_threshold", f"apply={apply_value}")
+    return {"ok": True, "apply": apply_value}
+
+
 def put_cred(key: str, value: str, root=None) -> dict:
     """Заменить кред целиком; пустое value = удалить ключ.
 

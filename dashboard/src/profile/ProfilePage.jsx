@@ -211,6 +211,55 @@ function QueriesBox({ board, label, queries, putQueries, hint }) {
   )
 }
 
+// Порог отбора (пульт, 01.12): с какого скора конвейер делает отклики.
+// Гейт-лестница (lib/score_action) читает profile.yml score_thresholds
+// на каждом такте — смена применяется со следующей волны автоматически.
+function ThresholdCard({ th, onSaved }) {
+  const [val, setVal] = React.useState(String(th?.apply ?? 4.0))
+  const [busy, setBusy] = React.useState(false)
+  const [msg, setMsg] = React.useState(null)
+  const cur = String(th?.apply ?? 4.0)
+  const save = async () => {
+    const n = Number(val)
+    if (!Number.isFinite(n) || n < 3.5 || n > 4.5) {
+      setMsg({ kind: 'err', text: 'Порог — число от 3.5 до 4.5' })
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await put('/api/profile/threshold', { apply: n })
+      setMsg({ kind: 'ok', text: `Применится со следующей волны (${r.apply})` })
+      onSaved({ apply: r.apply })
+    } catch (e) {
+      setMsg({ kind: 'err', text: putErrText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="pf-card">
+      <h2>Порог отбора</h2>
+      <p className="sub">минимальный скор, с которого конвейер откликается;
+        ниже 3.5 — откровенный мусор, выше 4.5 — перехлёстывает
+        «полный приоритет». Действует со следующей волны</p>
+      <div className="pf-th">
+        <input type="number" min="3.5" max="4.5" step="0.1" value={val}
+          aria-label="Порог отклика" disabled={busy}
+          onChange={(e) => { setVal(e.target.value); setMsg(null) }} />
+        <span className="pf-th-scale" aria-hidden="true">
+          <i style={{ left: `${((Number(val) || 4) - 3.5) / 1 * 100}%` }} />
+        </span>
+        <button type="button" className="pf-btn" onClick={save}
+          disabled={busy || val === cur}>
+          {busy ? 'Сохраняю…' : 'Сохранить'}
+        </button>
+        <Msg m={msg} />
+      </div>
+    </section>
+  )
+}
+
 // Данные кандидата (пульт, спека 2026-11-29): базовые поля профиля
 // правятся отсюда. name/city/salary_floor/remote_only → profile.yml,
 // tg/phone → engine-personal.yml (анкета откликов). Одна кнопка на
@@ -468,6 +517,11 @@ export default function ProfilePage() {
               onSaved={(patch) => setData((d) => (d
                 ? { ...d, who: { ...d.who, ...patch } } : d))} />
           </section>
+
+          <ThresholdCard th={who?.thresholds}
+            onSaved={(patch) => setData((d) => (d
+              ? { ...d, who: { ...d.who,
+                thresholds: { ...d.who.thresholds, ...patch } } } : d))} />
         </>
       )}
 

@@ -32,11 +32,12 @@ test('02 фильтр борда меняет total', async ({ page }) => {
     .toContainText('всего 17 вакансий')
 })
 
-test('03 статус-группа «отклик»: фильтр + бейджи «Отклик отправлен»', async ({
+test('03 статус-группа «отклик»: чип-фильтр + бейджи «Отклик отправлен»', async ({
   page,
 }) => {
   await openJobs(page)
-  await page.getByLabel('Статус').selectOption({ label: 'Отклик отправлен' })
+  // v2 (01.12): селект статусов заменён быстрыми чипами групп
+  await page.getByRole('button', { name: 'Отклик отправлен' }).click()
   await expect(page.locator('.jb-pager-label'))
     .toContainText('всего 2 вакансии')
   const chips = page.locator('.jb-grid .jb-chip')

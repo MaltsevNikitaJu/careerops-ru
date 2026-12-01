@@ -1254,16 +1254,16 @@ def t_engine_locks():
     (d / ".lock-junk").write_text("не-pid", encoding="utf-8")
     assert ProfileLock(d, name="junk").acquire() is True, \
         "мусор в локе должен перезаписываться"
-    # fail-closed (security-фикс): живой-но-недоступный PID — os.kill кидает
-    # PermissionError → acquire отказывает и НЕ перезаписывает чужой лок
+    # fail-closed (security-фикс): живой-но-недоступный PID — зонд не
+    # может доказать смерть → «жив» → acquire отказывает и НЕ
+    # перезаписывает чужой лок. Зонд — core/procutil.pid_alive (01.12:
+    # os.kill(pid,0) на Windows — CTRL_C_EVENT, из чужой консоли врёт);
+    # патчим его же, семантика проверки не меняется
     import engine.core.locks as locks_mod
+    import core.procutil as procutil_mod
     (d / ".lock-guarded").write_text("4242", encoding="utf-8")
-    real_kill = os.kill
-
-    def _deny(pid, sig):
-        raise PermissionError(5, "Отказано в доступе")
-
-    locks_mod.os.kill = _deny
+    real_alive = procutil_mod.pid_alive
+    procutil_mod.pid_alive = lambda pid: True  # «жив, но не спросить»
     try:
         lg = ProfileLock(d, name="guarded")
         assert lg.acquire() is False, "недоступный живой PID должен отказывать"
@@ -1271,7 +1271,7 @@ def t_engine_locks():
             "чужой живой лок перезаписан (fail-open)"
         assert lg.held is False
     finally:
-        locks_mod.os.kill = real_kill
+        procutil_mod.pid_alive = real_alive
     with ProfileLock(d, name="ctx") as lc:
         assert lc.held is True and (d / ".lock-ctx").exists()
     assert not (d / ".lock-ctx").exists(), "выход из with не снял лок"

@@ -211,3 +211,26 @@
   .pf-qrow { grid-template-columns: 1fr; }
   .pf-who { grid-template-columns: 1fr 1fr; }
 }
+
+/* ── порог отбора: поле + шкала 3.5–4.5 + кнопка ──────────────────────── */
+.pf-th {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.pf-th input {
+  border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text-primary); border-radius: var(--r-sm);
+  padding: 5px 10px; font: 600 14px var(--font-data); width: 84px;
+}
+.pf-th input:focus-visible {
+  outline: 2px solid var(--signal); outline-offset: 1px;
+}
+.pf-th-scale {
+  position: relative; flex: 1 1 160px; height: 2px;
+  background: var(--grid); border-radius: 1px;
+}
+.pf-th-scale i {
+  position: absolute; top: -4px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--signal);
+  transform: translateX(-5px);
+  transition: left 120ms var(--ease-out);
+}

@@ -1,6 +1,6 @@
 # careerops-ru
 
-[![Version](https://img.shields.io/badge/version-0.5.0--alpha-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.0--alpha-blue)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Русскоязычная надстройка с веб-сервисом для поиска работы: скан бордов,
@@ -82,6 +82,16 @@ Sans/Mono, конвейерная лента, тёмная/светлая тем
 
 E2E-смоук витрины (Playwright на мок-API — без Python и боевых данных):
 `cd dashboard && npm install && npx playwright install chromium && npm run test:e2e`.
+
+### Автоконвейер (кнопка «Включить конвейер» на мониторе)
+
+```bash
+python core/conveyor_loop.py            # демон: скан→JD→триаж→волны(бой)→чаты, цикл 40 мин
+python core/conveyor_loop.py --stop     # мягкий стоп (шаг дочитается)
+```
+
+То же самое — кнопкой на мониторе (POST /api/conveyor/start|stop):
+живой статус с пульсом, счётчиком откликов и текущим шагом.
 
 ### Движок откликов
 

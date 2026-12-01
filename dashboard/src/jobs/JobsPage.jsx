@@ -10,6 +10,9 @@ import {
 } from './lang.js'
 import './JobsPage.css'
 
+// тон чипа группы: отклик — зелёный, ждёт — янтарный, закрыта — приглушён
+const GROUP_TONE = { 'отклик': 'ok', 'ждёт': 'warn', 'закрыта': 'dim' }
+
 export const PAGE_SIZE = 24
 
 export const PORTAL_RU = {
@@ -162,17 +165,14 @@ export default function JobsPage() {
       </div>
 
       <div className="jb-filters">
+        <input value={qInput} onChange={(e) => setQInput(e.target.value)}
+          placeholder="поиск: титул, компания, описание, номер hh…"
+          aria-label="Поиск" type="search" />
         <select value={portal} onChange={(e) => setPortal(e.target.value)}
           aria-label="Борд">
           <option value="">все борды</option>
           {Object.entries(PORTAL_RU).filter(([k]) => k !== 'dreamjob')
             .map(([k, ru]) => <option key={k} value={k}>{ru}</option>)}
-        </select>
-        <select value={status} onChange={(e) => setStatus(e.target.value)}
-          aria-label="Статус">
-          <option value="">все статусы</option>
-          {STATUS_GROUPS.map((g) =>
-            <option key={g.code} value={g.code}>{g.label}</option>)}
         </select>
         <select value={scoreMin} onChange={(e) => setScoreMin(e.target.value)}
           aria-label="Минимальный скор">
@@ -182,14 +182,25 @@ export default function JobsPage() {
           <option value="4.0">скор ≥ 4.0</option>
           <option value="4.5">скор ≥ 4.5</option>
         </select>
-        <input value={qInput} onChange={(e) => setQInput(e.target.value)}
-          placeholder="поиск по титулам и описаниям…"
-          aria-label="Поиск" type="search" />
         <select value={sort} onChange={(e) => setSort(e.target.value)}
           aria-label="Сортировка">
           <option value="posted">свежие</option>
           <option value="score">по скору</option>
         </select>
+      </div>
+
+      {/* быстрые группы статусов — один тап вместо селекта; активная
+          группа залита, счётчик не пишем (фильтр локальный) */}
+      <div className="jb-groups" role="tablist" aria-label="Группы статусов">
+        <button type="button" className={`jb-g ${status === '' ? 'on' : ''}`}
+          onClick={() => setStatus('')}>все</button>
+        {STATUS_GROUPS.map((g) => (
+          <button key={g.code} type="button"
+            className={`jb-g tone-${GROUP_TONE[g.code] ?? ''} ${status === g.code ? 'on' : ''}`}
+            onClick={() => setStatus(status === g.code ? '' : g.code)}>
+            {g.label}
+          </button>
+        ))}
       </div>
 
       {err && (

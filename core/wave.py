@@ -216,14 +216,10 @@ def _chat_lock_alive() -> bool:
         return False
     try:
         pid = int(f.read_text(encoding="utf-8").strip())
-        os.kill(pid, 0)
-        return True
-    except (ProcessLookupError, ValueError):
+    except ValueError:
         return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
+    from core.procutil import pid_alive  # os.kill на Windows лжёт/убивает
+    return pid_alive(pid)
 
 
 def main(argv: list[str] | None = None) -> int:

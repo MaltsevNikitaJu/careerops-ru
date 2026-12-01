@@ -3,13 +3,30 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, Cell, AreaChart, Area, ReferenceLine, LabelList,
 } from 'recharts'
-import { useApi, post } from './api.js'
+import { useApi, post, get } from './api.js'
 import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
 import ProfilePage from './profile/ProfilePage.jsx'
 import Shell from './Shell.jsx'
 import { statusRu, decisionRu, useDocTitle } from './jobs/lang.js'
+
+// Живой опрос с грейсфул-фолбеком: роута может не быть (старый API/мок) —
+// отсутствие не должно ронять страницу. Возвращает [data, refresh].
+function usePoll(path, ms) {
+  const [d, setD] = React.useState(null)
+  const alive = React.useRef(true)
+  const tick = React.useCallback(() => get(path)
+    .then((r) => alive.current && setD(r))
+    .catch(() => alive.current && setD(undefined)), [path])
+  React.useEffect(() => {
+    alive.current = true
+    tick()
+    const t = setInterval(tick, ms)
+    return () => { alive.current = false; clearInterval(t) }
+  }, [tick, ms])
+  return [d, tick]
+}
 
 function useHashRoute() {
   const [h, setH] = React.useState(() => window.location.hash)
@@ -348,10 +365,111 @@ function WaitPanel({ queue }) {
   )
 }
 
+// Живой статус демона автоконвейера: «работает» с пульсом и числами
+// вместо ручного баннера «режим стройки» (тот врал — демон не был
+// подключён вовсе). Ожидание становится информативным: видно, какой
+// шаг идёт и сколько откликов упало с старта. Кнопка — та самая
+// «включить всё»: старт/стоп демона (софт-стоп — шаг дочитывается).
+function ConveyorStatus({ st, refresh }) {
+  const [busy, setBusy] = React.useState(false)
+  const [msg, setMsg] = React.useState(null)
+  const toggle = async (act) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await post(`/api/conveyor/${act}`, {})
+      setMsg(r.note || (act === 'start' && r.started
+        ? 'демон пошёл' : 'ок'))
+      refresh()
+    } catch (e) {
+      setMsg(actErrText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!st) return null
+  const on = st.running
+  return (
+    <div className={`cnv-status${on ? ' on' : ''}`} role="status">
+      <span className={`cnv-dot${on ? '' : ' off'}`} aria-hidden="true" />
+      {on
+        ? <>
+          <b>Конвейер работает</b>
+          <span className="cs-meta">
+            {st.mode === 'dry' ? 'прогон' : 'бой'} · цикл {st.cycles ?? 0}
+            {' '}· откликов {st.applies ?? 0}
+          </span>
+          {st.current_step
+            ? <span className="cs-step">сейчас: {st.current_step}</span>
+            : (st.last_cycle ?? []).length
+              ? <span className="cs-step">
+                {(st.last_cycle ?? []).slice(-1)[0].step}
+              </span> : null}
+        </>
+        : <>
+          <b>Конвейер остановлен</b>
+          <span className="cs-meta">{st.note ||
+            'скан → JD → триаж → волны откликов → чаты, цикл 40 мин'}</span>
+        </>}
+      <button type="button"
+        className={on ? 'theme-btn cnv-ctl' : 'btn-solid cnv-ctl'}
+        disabled={busy}
+        onClick={() => toggle(on ? 'stop' : 'start')}>
+        {busy ? '…' : on ? 'Остановить' : 'Включить конвейер'}
+      </button>
+      {msg && <span className="cs-note" role="status">{msg}</span>}
+    </div>
+  )
+}
+
+// Переговоры hh (из data/reply-candidates.json, собирает демон):
+// статусы работодателей по откликам — «собеседование/отказ/просмотрен».
+const NEG_RU = {
+  interview: 'собеседование', responded: 'есть ответ', offer: 'оффер',
+  rejected: 'отказ', discarded: 'списан', unknown: '—',
+}
+function ChatsCard({ chats }) {
+  const negs = chats?.negotiations ?? []
+  if (!negs.length) return null
+  const by = (s) => negs.filter((n) => n.status === s).length
+  const head = [
+    ['interview', 'собеседований'], ['responded', 'ответов'],
+    ['offer', 'офферов'], ['rejected', 'отказов'],
+  ]
+  return (
+    <div className="card">
+      <h2>Переговоры hh</h2>
+      <p className="sub">статусы работодателей по откликам — собирается
+        конвейером каждый цикл; полная история в data/reply-candidates.json</p>
+      <div className="neg-stats">
+        {head.map(([k, ru]) => (
+          <span key={k} className={`neg-st t-${k}`}>
+            <b>{by(k)}</b> {ru}
+          </span>
+        ))}
+      </div>
+      <table className="tbl">
+        <thead><tr><th>Вакансия</th><th>Компания</th><th>Статус</th>
+          <th>Дата</th></tr></thead>
+        <tbody>{negs.slice(0, 10).map((n, i) => (
+          <tr key={i}>
+            <td>{n.vacancy_title}</td>
+            <td>{n.company}</td>
+            <td>{NEG_RU[n.status] ?? n.status_tag_text}</td>
+            <td className="neg-date">{n.date_text}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  )
+}
+
 function Monitor() {
   const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
     '/api/scores', '/api/ghosts', '/api/followups', '/api/events',
     '/api/captcha-queue'])
+  const [conv, refreshConv] = usePoll('/api/conveyor-state', 15000)
+  const [chats] = usePoll('/api/chats', 60000)
   useDocTitle('Монитор · careerops-ru')
   const ov = data['/api/overview']
   const has = Boolean(ov)
@@ -367,16 +485,14 @@ function Monitor() {
 
       {has && (
         <>
-          <div className="banner-off">
-            <b>Режим стройки:</b> конвейер откликов выключен — воронка
-            и трекер честно пустые. Ингест и оценка работают.
-          </div>
+          <ConveyorStatus st={conv} refresh={refreshConv} />
           <Conveyor ov={ov} />
           <ActionPanel />
           <WaitPanel queue={data['/api/captcha-queue']?.queue} />
           <div className="grid-2">
             <FunnelCard f={ov.funnel} />
             <SourcesCard s={data['/api/sources']} />
+            <ChatsCard chats={chats} />
             <ScoresCard s={data['/api/scores']} />
             <TimelineCard s={data['/api/scans']} />
           </div>

@@ -321,6 +321,7 @@ _JOB_ROUTE = re.compile(r"^/api/job/([^/]+)$")  # параметрический
 # PUT-статус заявки и POST-такты пульта (спека 2026-11-29 pult-design)
 _JOB_STATUS_ROUTE = re.compile(r"^/api/job/([^/]+)/status$")
 _ACTION_ROUTE = re.compile(r"^/api/action/([a-z_]+)$")
+_CONVEYOR_ROUTE = re.compile(r"^/api/conveyor/(start|stop)$")
 
 # Такты пульта: имя действия → скрипт от корня репо. Запуск — отдельным
 # процессом (Popen, cwd=BASE), stdout/stderr ребёнка — data/action-<имя>.log
@@ -511,21 +512,27 @@ def jobs_list(q: dict, db_path: Path | None = None,
             meta = dict(con.execute("SELECT key, value FROM meta"))
             fts_on = meta.get("fts") == "1"
         if q_text:
+            # запрос матчит и идентификаторы: номер hh находит карточку
+            # по job_key, компания — по company (находка 01.12: боевой
+            # отклик есть, а поиск по vid из events карточку не находил)
+            ident = "job_key LIKE ? ESCAPE '\\' OR company LIKE ? ESCAPE '\\'"
+            idp = [_like(q_text), _like(q_text)]
             fq = _fts_query(q_text) if fts_on else ""
             if fq:
                 where.append(
                     "(job_key IN (SELECT jd_texts.job_key FROM jd_fts JOIN "
                     "jd_texts ON jd_texts.rowid = jd_fts.rowid WHERE "
-                    "jd_fts MATCH ?) OR title LIKE ? ESCAPE '\\')")
-                params += [fq, _like(q_text)]
+                    "jd_fts MATCH ?) OR title LIKE ? ESCAPE '\\' OR "
+                    + ident + ")")
+                params += [fq, _like(q_text)] + idp
             elif fts_on:  # все токены мусорные — остаётся титул
-                where.append("title LIKE ? ESCAPE '\\'")
-                params.append(_like(q_text))
+                where.append("(title LIKE ? ESCAPE '\\' OR " + ident + ")")
+                params += [_like(q_text)] + idp
             else:  # сборка без FTS5: LIKE по титулу и сырому JD
                 where.append("(title LIKE ? ESCAPE '\\' OR job_key IN "
                              "(SELECT job_key FROM jd_texts WHERE raw LIKE ?"
-                             " ESCAPE '\\'))")
-                params += [_like(q_text), _like(q_text)]
+                             " ESCAPE '\\') OR " + ident + ")")
+                params += [_like(q_text), _like(q_text)] + idp
         wsql = (" WHERE " + " AND ".join(where)) if where else ""
         total = con.execute("SELECT COUNT(*) FROM jobs" + wsql,
                             params).fetchone()[0]
@@ -592,9 +599,17 @@ def job_detail(job_key: str, q: dict, db_path: Path | None = None,
         if txt:
             jd_text = txt
             jd_fetched = True
+    # письмо, реально ушедшее работодателю (канон data/letters/ из
+    # engine/hh_worker: «какое сопроводительное было написано»)
+    letter = None
+    hm = re.match(r"^hh:(\d+)$", job_key)
+    if hm:
+        lp = BASE / "data" / "letters" / f"hh-{hm.group(1)}.md"
+        if lp.is_file():
+            letter = lp.read_text(encoding="utf-8")
     job.update(jd_text=jd_text, jd_fetched=jd_fetched,
                report=_report_links(reports_dir).get(job_key),
-               timeline=timeline)
+               letter=letter, timeline=timeline)
     return job
 
 
@@ -642,6 +657,15 @@ def put_profile_candidate(body: dict) -> dict:
     if not isinstance(field, str) or not field.strip():
         raise ValueError("candidate: field — непустая строка")
     return profile_admin.put_candidate(field.strip(), value)
+
+
+def put_profile_threshold(body: dict) -> dict:
+    """PUT /api/profile/threshold {apply} → {ok, apply}: порог отбора.
+
+    Гварды и запись — profile_admin.put_threshold (3.5–4.5, порядок
+    порогов не ломаем); гейты перечитывают на каждом такте.
+    """
+    return profile_admin.put_threshold(body.get("apply"))
 
 
 def put_job_status(job_key: str, body: dict,
@@ -740,11 +764,99 @@ def captcha_queue(events_path: Path | None = None) -> list:
             for r in Events(p).waiting_human("hh")]
 
 
+def conveyor_state() -> dict:
+    """Статус демона автоконвейера (core/conveyor_loop.py): data/
+    conveyor-state.json + проверка живости pid. Демона не было — честный
+    «остановлен» с подсказкой запуска; pid протух — тоже остановлен."""
+    import os
+    p = BASE / "data" / "conveyor-state.json"
+    st = {"running": False,
+          "note": "демон не запускался — python core/conveyor_loop.py"}
+    if p.exists():
+        try:
+            st.update(json.loads(p.read_text(encoding="utf-8")))
+        except ValueError:
+            pass
+    if st.get("running"):
+        st.pop("note", None)  # подсказка «не запускался» не нужна живому
+    pid = st.get("pid")
+    if st.get("running") and isinstance(pid, int):
+        from core.procutil import pid_alive  # os.kill на Windows лжёт/убивает
+        if not pid_alive(pid):
+            st["running"] = False
+            st["note"] = "процесс демона умер — смотри data/conveyor-state.json"
+    return st
+
+
+def conveyor_start(base: Path | None = None) -> dict:
+    """POST /api/conveyor/start — кнопка «включить всё»: поднимает демона
+    автоконвейера (бой: скан→JD→триаж→волны→чаты, цикл каждые 40 мин).
+    Двойной старт отклоняем по живому pid из state-файла."""
+    from core.procutil import pid_alive
+    root = BASE if base is None else Path(base)
+    st = conveyor_state()
+    if st.get("running") and pid_alive(st.get("pid")):
+        return {"started": False, "pid": st.get("pid"),
+                "note": "уже работает"}
+    out = root / "data" / "conveyor-loop.log"
+    with out.open("a", encoding="utf-8") as log:
+        proc = subprocess.Popen(
+            [sys.executable, str(root / "core" / "conveyor_loop.py")],
+            cwd=str(root), stdout=log, stderr=subprocess.STDOUT)
+    profile_admin._log_action(root, "conveyor", f"start pid={proc.pid}")
+    return {"started": True, "pid": proc.pid}
+
+
+def conveyor_stop(base: Path | None = None) -> dict:
+    """POST /api/conveyor/stop — мягкий стоп: стоп-флаг, демон дочитывает
+    текущий шаг (волна с паузами длинная) и сам гасит state. Мёртвый
+    демон — просто честно говорим «не работал»."""
+    from core.procutil import pid_alive
+    root = BASE if base is None else Path(base)
+    st = conveyor_state()
+    if not st.get("running") or not pid_alive(st.get("pid")):
+        return {"stopped": False, "note": "не работал"}
+    flag = root / "data" / "conveyor-stop.flag"
+    flag.write_text(str(st.get("pid")), encoding="utf-8")
+    profile_admin._log_action(root, "conveyor",
+                              f"stop-flag pid={st.get('pid')}")
+    return {"stopped": True, "note": "останавливаем — текущий шаг "
+                                     "дочитается и демон выйдет"}
+
+
+def chats_payload(base: Path | None = None) -> dict:
+    """GET /api/chats — переговоры и чаты hh из data/reply-candidates.json
+    (собирает core/chat_adapter.py в цикле демона). Только чтение."""
+    root = BASE if base is None else Path(base)
+    p = root / "data" / "reply-candidates.json"
+    if not p.exists():
+        return {"negotiations": [], "chats": []}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return {"negotiations": [], "chats": []}
+    if isinstance(d, list):  # легаси-формат
+        d = {"chats": d}
+    negs = d.get("negotiations") or []
+    chats = d.get("chats") or []
+    return {
+        "negotiations": [{k: n.get(k) or "" for k in
+                          ("vacancy_title", "company", "date_text",
+                           "status_tag_text", "status", "has_chat_link")}
+                         for n in negs],
+        "chats": [{"company": c.get("company") or "",
+                   "role": c.get("role") or "",
+                   "text": c.get("text") or "",
+                   "date": c.get("date") or ""} for c in chats],
+    }
+
+
 PUT_ROUTES = {
     "/api/profile/creds": put_profile_creds,
     "/api/profile/boards": put_profile_boards,
     "/api/profile/queries": put_profile_queries,
     "/api/profile/candidate": put_profile_candidate,
+    "/api/profile/threshold": put_profile_threshold,
 }
 
 
@@ -780,6 +892,8 @@ def build_routes() -> dict:
         "/api/events": lambda q: {"events": ledger_tail()},
         "/api/index/stats": lambda q: index_stats(),
         "/api/captcha-queue": lambda q: {"queue": captcha_queue()},
+        "/api/conveyor-state": lambda q: conveyor_state(),
+        "/api/chats": lambda q: chats_payload(),
     }
 
 
@@ -885,7 +999,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path.rstrip("/") or "/"
         m = _ACTION_ROUTE.match(path)
-        if m is None or unquote(m.group(1)) not in ACTIONS:
+        cv = _CONVEYOR_ROUTE.match(path)
+        if (m is None or unquote(m.group(1)) not in ACTIONS) and cv is None:
             self._send(404, {"error": f"нет роута {path}"})
             return
         if not self._same_site():
@@ -899,6 +1014,17 @@ class Handler(BaseHTTPRequestHandler):
                 length = 0
             if length > 0:
                 self.rfile.read(length)
+            if cv is not None:  # /api/conveyor/start|stop — кнопка «всё»
+                fn = (conveyor_start if cv.group(1) == "start"
+                      else conveyor_stop)
+                now = time.monotonic()
+                with _ACTION_LOCK:
+                    if now - _ACTION_LAST.get("conveyor", 0.0) \
+                            < ACTION_MIN_PAUSE:
+                        raise RateLimited("конвейер: не чаще раза в минуту")
+                    _ACTION_LAST["conveyor"] = now
+                self._send(200, fn())
+                return
             self._send(200, start_action(unquote(m.group(1))))
         except RateLimited as e:  # rate-limit → 429, не 400/500
             self._send(429, {"error": str(e)[:200]})
