@@ -147,7 +147,33 @@ def _run_step(cmd: list[str], label: str, cycle: list) -> bool:
     return ok
 
 
-def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool) -> dict:
+def _new_applies_since(baseline: int) -> list[dict]:
+    """Боевые отклики с момента старта демона → [{platform, title}]."""
+    out = []
+    try:
+        with open(EVENTS_PATH, encoding="utf-8") as f:
+            rows = [json.loads(l) for l in f if l.strip()]
+    except (FileNotFoundError, ValueError):
+        return out
+    appl = [r for r in rows if r.get("event") == "applied"]
+    for r in appl[baseline:]:
+        out.append({"platform": r.get("platform") or "?",
+                    "title": r.get("title") or ""})
+    return out
+
+
+def _negotiations() -> list[dict]:
+    """Переговоры из reply-candidates.json (собрал шаг 6/6)."""
+    try:
+        d = json.loads((BASE / "data" / "reply-candidates.json")
+                       .read_text(encoding="utf-8"))
+        return d.get("negotiations") or [] if isinstance(d, dict) else []
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
+               baseline_applies: int = 0) -> dict:
     """Полный такт: скан → JD → триаж → волны. Возвращает сводку шагов."""
     cycle: list[dict] = []
     _write_state(last_cycle_at=_now(), last_cycle=[])
@@ -201,6 +227,19 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool) -> dict:
                   "skipped": "профиль занят — скип" if r.returncode == 9
                   else None})
     _write_state(last_cycle=cycle)
+
+    # уведомления (rm-tg-notify): отклики такта + живые капчи + новые
+    # ответы работодателей; без токена в secrets.yml — тихий пропуск
+    try:
+        from core import tg_notify
+        from core.dashboard_api import captcha_queue
+        applies = _new_applies_since(baseline_applies)
+        fresh_cap = len(captcha_queue()[0])
+        negs = _negotiations()
+        tg_notify.notify_all(applies=applies, captcha_fresh=fresh_cap,
+                             negotiations=negs)
+    except Exception as e:  # телеграм не роняет конвейер
+        print(f"tg-уведомления пропущены: {str(e)[:80]}")
     return {"cycle": cycle, "broken": None}
 
 
@@ -275,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cycles = 0
     while not _stop_requested():
-        res = one_cycle(waves, a.jd_limit, a.dry)
+        res = one_cycle(waves, a.jd_limit, a.dry, baseline)
         cycles += 1
         applied = _applied_since(baseline)
         _write_state(cycles=cycles, applies=applied,
