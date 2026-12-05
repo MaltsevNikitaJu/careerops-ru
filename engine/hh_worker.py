@@ -17,6 +17,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
@@ -30,8 +31,9 @@ if str(_ROOT) not in sys.path:
 
 from playwright.sync_api import sync_playwright
 
-from engine.core.bootstrap import (EVENTS_PATH, PROFILE_HH, SCREENSHOTS,
-                                   load_engine_config, personal_missing)
+from engine.core.bootstrap import (EVENTS_PATH, PROFILE_HH, ROOT,
+                                   SCREENSHOTS, load_engine_config,
+                                   personal_missing)
 from engine.core.detectors import (JS_BOXES, JS_LETTER, JS_OPEN,
                                    JS_OVERLAYS, JS_PICK_RESUME,
                                    JS_PICK_RESUME_OPTION, JS_SUBMIT,
@@ -39,6 +41,9 @@ from engine.core.detectors import (JS_BOXES, JS_LETTER, JS_OPEN,
                                    in_negotiations, state)
 from engine.core.events import Events
 from engine.core.letters import build as build_letter
+
+# канон отправленных писем (личные тексты — data/ вне git)
+LETTERS_DIR = ROOT / "data" / "letters"
 
 EV = Events(EVENTS_PATH)
 
@@ -350,6 +355,16 @@ def run(vid: str, fullstack: bool, dry: bool):
                   questions=questions,
                   evidence=truth if outcome in ("submitted", "already")
                   else None)
+        # канон письма: что реально ушло работодателю (показывается в
+        # карточке вакансии — «какое сопроводительное было написано»).
+        # Только факт-отклик: dry-прогоны канон не засоряют
+        if final_status in ("applied", "already") and letter:
+            LETTERS_DIR.mkdir(parents=True, exist_ok=True)
+            (LETTERS_DIR / f"hh-{vid}.md").write_text(
+                f"# hh:{vid} — {title}\n\n"
+                f"- дата: {time.strftime('%Y-%m-%d %H:%M')}\n"
+                f"- статус: {final_status}\n\n---\n\n{letter}\n",
+                encoding="utf-8")
         ctx.close()
 
         code = {"applied": 0, "already": 6, "captcha": 2,

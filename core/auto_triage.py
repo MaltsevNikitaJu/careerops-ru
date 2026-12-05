@@ -24,7 +24,7 @@ RULES = {
     "typescript|ts\b": (0.6, "TypeScript"),
     "bitrix|битрикс|1с-битрикс": (1.0, "Bitrix — рабочий стек"),
     "php": (0.5, "PHP — рабочий стек"),
-    "react|next\.?js": (0.4, "React — подхватываю"),
+    r"react|next\.?js": (0.4, "React — подхватываю"),
     "javascript|js\b": (0.4, "JavaScript"),
     "frontend|фронтенд|фронт": (0.5, "Frontend"),
     "fullstack|фулстек|full-stack|full stack": (0.4, "Fullstack"),

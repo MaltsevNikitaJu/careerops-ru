@@ -1,6 +1,27 @@
 /* JobsPage.css — витрина карточек (#/jobs) и деталь (#/job/:key).
    Живёт в токенах theme.css; цвет — только информация о состоянии. */
 
+/* ── сегменты режима: Отклики / Поток ───────────────────────────────────── */
+.jb-views {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.jb-view {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: var(--r-sm);
+  padding: 6px 18px; font: 500 13.5px var(--font-ui); cursor: pointer;
+  transition: color 120ms var(--ease-out), border-color 120ms var(--ease-out),
+    background 120ms var(--ease-out), transform 120ms var(--ease-out);
+}
+.jb-view:hover { color: var(--text-primary); border-color: var(--border-strong); }
+.jb-view:active { transform: scale(0.97); }
+.jb-view:focus-visible { outline: 2px solid var(--signal); outline-offset: 1px; }
+.jb-view.on {
+  color: var(--text-primary); background: var(--signal-wash);
+  border-color: color-mix(in srgb, var(--signal) 50%, var(--border));
+}
+.jb-views-sub { font-size: 11.5px; color: var(--text-muted); }
+
 /* ── фильтр-бар ──────────────────────────────────────────────────────────── */
 .jb-filters {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
@@ -8,18 +29,48 @@
 }
 .jb-filters select,
 .jb-filters input {
-  border: 1px solid var(--border); background: var(--surface-1);
-  color: var(--text-secondary); border-radius: 8px; padding: 5px 10px;
-  font: inherit; font-size: 13px;
+  border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text-secondary); border-radius: var(--r-sm);
+  padding: 5px 10px; font: inherit; font-size: 13px;
 }
 .jb-filters select:hover,
-.jb-filters input:hover { color: var(--text-primary); }
+.jb-filters input:hover {
+  color: var(--text-primary); border-color: var(--border-strong);
+}
 .jb-filters select:focus-visible,
 .jb-filters input:focus-visible {
-  outline: 2px solid var(--series-1); outline-offset: 1px;
+  outline: 2px solid var(--signal); outline-offset: 1px;
 }
-.jb-filters input { flex: 1 1 200px; min-width: 150px; }
+.jb-filters input { flex: 1 1 220px; min-width: 160px; }
 .jb-filters input::placeholder { color: var(--text-muted); }
+
+/* ── быстрые группы статусов ───────────────────────────────────────────── */
+.jb-groups {
+  display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 14px;
+}
+.jb-g {
+  border: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-secondary); border-radius: 999px;
+  padding: 4px 12px; font: 500 12.5px var(--font-ui); cursor: pointer;
+  transition: color 120ms var(--ease-out), border-color 120ms var(--ease-out),
+    background 120ms var(--ease-out), transform 120ms var(--ease-out);
+}
+.jb-g:hover { color: var(--text-primary); border-color: var(--border-strong); }
+.jb-g:active { transform: scale(0.97); }
+.jb-g:focus-visible { outline: 2px solid var(--signal); outline-offset: 1px; }
+.jb-g.on {
+  color: var(--text-primary); background: var(--signal-wash);
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
+}
+.jb-g.tone-ok.on {
+  background: color-mix(in srgb, var(--good) 10%, transparent);
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+}
+.jb-g.tone-warn.on {
+  background: color-mix(in srgb, var(--warn-ink) 10%, transparent);
+  border-color: color-mix(in srgb, var(--warn-ink) 40%, var(--border));
+}
+.jb-g.tone-dim.on { color: var(--text-muted); }
 
 /* ── сетка карточек ──────────────────────────────────────────────────────── */
 .jb-grid {
@@ -31,14 +82,20 @@
 .jb-card {
   display: flex; flex-direction: column; gap: 8px;
   background: var(--surface-1); border: 1px solid var(--border);
-  border-radius: 10px; padding: 13px 14px 11px;
+  border-radius: var(--r-md); padding: 13px 14px 11px;
   text-decoration: none; color: inherit; cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 120ms var(--ease-out),
+    transform 120ms var(--ease-out), box-shadow 160ms var(--ease-out);
 }
 .jb-card:hover {
-  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
+.jb-card:active { transform: scale(0.99); }
 .jb-card:focus-visible {
-  outline: 2px solid var(--series-1); outline-offset: 2px;
+  outline: 2px solid var(--signal); outline-offset: 2px;
 }
 .jb-card:hover .jb-title { text-decoration: underline; }
 
@@ -84,9 +141,9 @@
   background: color-mix(in srgb, var(--good) 7%, transparent);
 }
 .jb-chip.tone-info {
-  color: var(--series-1);
-  border-color: color-mix(in srgb, var(--series-1) 40%, transparent);
-  background: color-mix(in srgb, var(--series-1) 7%, transparent);
+  color: var(--signal);
+  border-color: color-mix(in srgb, var(--signal) 40%, transparent);
+  background: color-mix(in srgb, var(--signal) 7%, transparent);
 }
 .jb-chip.tone-warn {
   color: var(--warn-ink);
@@ -101,7 +158,7 @@
 .jb-score,
 .jb-portal,
 .jb-date {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-data);
   font-variant-numeric: tabular-nums;
 }
 .jb-score { font-size: 10.5px; }
@@ -120,7 +177,7 @@
 /* грейд (hirehi .job-tag.job-level → «[грейд: …]»): маленький чип
    нейтрального тона рядом со статусом — тон уже дефолтный у .jb-chip */
 .jb-grade {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-data);
   font-size: 10px; text-transform: lowercase;
 }
 
@@ -134,15 +191,20 @@
 /* ── свои кнопки/нав-ссылки (гигиена: .theme-btn — только темам) ────────── */
 .jp-nav-link, .jp-page-btn, .jp-btn {
   border: 1px solid var(--border); background: var(--surface-1);
-  color: var(--text-secondary); border-radius: 8px; padding: 5px 12px;
-  font: inherit; cursor: pointer;
+  color: var(--text-secondary); border-radius: var(--r-sm);
+  padding: 5px 12px; font: 500 13px var(--font-ui); cursor: pointer;
+  transition: color 120ms var(--ease-out), border-color 120ms var(--ease-out),
+    transform 120ms var(--ease-out);
 }
 .jp-nav-link:hover, .jp-page-btn:hover, .jp-btn:hover {
-  color: var(--text-primary);
+  color: var(--text-primary); border-color: var(--border-strong);
+}
+.jp-nav-link:active, .jp-page-btn:active, .jp-btn:active {
+  transform: scale(0.97);
 }
 .jp-nav-link:focus-visible, .jp-page-btn:focus-visible,
 .jp-btn:focus-visible {
-  outline: 2px solid var(--series-1); outline-offset: 1px;
+  outline: 2px solid var(--signal); outline-offset: 1px;
 }
 .jp-nav-link { text-decoration: none; display: inline-block; }
 
@@ -151,7 +213,7 @@
 .jp-page-btn:disabled { opacity: 0.45; cursor: default; }
 .jp-page-btn:disabled:hover { color: var(--text-secondary); }
 .jb-pager-label {
-  font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 12px var(--font-data);
   color: var(--text-secondary); font-variant-numeric: tabular-nums;
 }
 
@@ -178,8 +240,8 @@
 }
 .jb-empty b { color: var(--text-primary); font-weight: 600; }
 .jb-error {
-  border: 1px solid color-mix(in srgb, var(--warn-ink) 35%, transparent);
-  background: color-mix(in srgb, var(--warn-ink) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--stop) 35%, transparent);
+  background: color-mix(in srgb, var(--stop) 5%, transparent);
   border-radius: 10px; padding: 10px 14px; margin-bottom: 12px;
   font-size: 12.5px; color: var(--text-secondary);
 }
@@ -201,7 +263,7 @@
   font: inherit; font-size: 14px; line-height: 1; cursor: pointer;
 }
 .jb-close:hover { color: var(--text-primary); }
-.jb-close:focus-visible { outline: 2px solid var(--series-1);
+.jb-close:focus-visible { outline: 2px solid var(--signal);
   outline-offset: 2px; }
 
 .jb-d-in { max-width: 860px; margin: 0 auto; padding: 0 20px 90px; }
@@ -222,26 +284,26 @@
   display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
 }
 .jb-decision {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-data);
 }
 /* «Открыть на борде» — полноценная кнопка (не голая ссылка): рамка +
    поверхность + глиф ↗ «вне»; цвет серии — акция ухода с витрины */
 .jb-d-link {
   display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--border); background: var(--surface-1);
-  color: var(--series-1); font-size: 12.5px; text-decoration: none;
+  color: var(--signal); font-size: 12.5px; text-decoration: none;
   border-radius: 8px; padding: 4px 10px; margin-left: 2px;
 }
 .jb-d-link:hover {
   color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--series-1) 45%, var(--border));
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
 }
-.jb-d-link:focus-visible { outline: 2px solid var(--series-1);
+.jb-d-link:focus-visible { outline: 2px solid var(--signal);
   outline-offset: 2px; }
 .jb-d-link-ico { font-size: 11px; line-height: 1; }
 .jb-d-meta {
   display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
-  font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 11.5px var(--font-data);
   color: var(--text-muted); font-variant-numeric: tabular-nums;
 }
 
@@ -269,9 +331,19 @@
 .jb-tl-arrow { color: var(--text-muted); }
 .jb-tl-src {
   margin-left: auto;
-  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 11px var(--font-data);
   color: var(--text-muted); white-space: nowrap;
 }
+
+/* письмо работодателю — цитатный тон: колодец + левая сигнальная полоска */
+.jb-letter {
+  background: var(--surface-2); border-left: 2px solid var(--signal);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  padding: 12px 16px; max-width: 76ch;
+  font-size: 13.5px; line-height: 1.65; color: var(--text-primary);
+}
+.jb-letter p { margin: 0 0 10px; }
+.jb-letter p:last-child { margin-bottom: 0; }
 
 /* JD — абзацы после normalizeJd (без pre-wrap: сырой слепок
    с пустыми прогонами строк не должен рисоваться как есть) */
@@ -288,7 +360,7 @@
 .jb-fetch { padding: 6px 14px; }
 .jb-fetch:disabled { opacity: 0.6; cursor: wait; }
 .jb-err-text {
-  color: var(--warn-ink); font-size: 12.5px; margin: 0; max-width: 60ch;
+  color: var(--stop); font-size: 12.5px; margin: 0; max-width: 60ch;
   line-height: 1.55;
 }
 
@@ -297,14 +369,14 @@
   display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
 }
 .jb-st select, .jb-st input {
-  border: 1px solid var(--border); background: var(--surface-1);
+  border: 1px solid var(--border); background: var(--surface-2);
   color: var(--text-primary); border-radius: 8px; padding: 5px 10px;
   font: inherit; font-size: 13px;
 }
 .jb-st select { flex: none; }
 .jb-st input { flex: 1 1 220px; min-width: 160px; }
 .jb-st select:focus-visible, .jb-st input:focus-visible {
-  outline: 2px solid var(--series-1); outline-offset: 1px;
+  outline: 2px solid var(--signal); outline-offset: 1px;
 }
 .jb-st select:disabled, .jb-st input:disabled { opacity: 0.55; }
 .jb-st input::placeholder { color: var(--text-muted); }
@@ -313,14 +385,14 @@
    курсор нейтральный: «жди» здесь врало бы для второго случая */
 .jb-st-btn:disabled { opacity: 0.6; cursor: default; }
 .jb-st-ok { color: var(--good); font-size: 12px; }
-.jb-st-err { color: var(--warn-ink); font-size: 12px; }
+.jb-st-err { color: var(--stop); font-size: 12px; }
 
 /* Итог оценки (Machine Summary отчёта) */
 .jb-report {
   display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
 }
 .jb-report-score {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-data);
   font-size: 24px; font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -328,7 +400,7 @@
 /* hex-ключ — мелкий моно-подвал детали */
 .jb-d-key {
   margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--grid);
-  font: 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 10.5px var(--font-data);
   color: var(--text-muted); word-break: break-all;
 }
 
@@ -340,3 +412,31 @@
   .jb-tl li { flex-wrap: wrap; gap: 6px 12px; }
   .jb-tl-src { margin-left: 98px; }
 }
+
+/* ── v4: секции «сегодня/ранее», карточка-метрика ──────────────────────── */
+.jb-sec-label {
+  font: 600 12px var(--font-ui); color: var(--text-muted);
+  text-transform: none; letter-spacing: 0.01em;
+  margin: 4px 0 8px;
+}
+.jb-sec-label.on {
+  color: var(--good);
+  display: flex; align-items: center; gap: 8px;
+}
+.jb-sec-label.on::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--good);
+}
+.jb-score-big {
+  font-size: 13px; padding: 4px 9px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.jb-card .jb-card-top { align-items: flex-start; gap: 10px; }
+.jb-card .jb-score-big { flex: none; margin-top: -1px; }
+.jb-letter {
+  font-size: 10.5px;
+}
+.jb-date-applied {
+  color: var(--signal); font-weight: 500;
+}
+.jb-card-applied .jb-card-meta { gap: 6px; }

@@ -4,11 +4,15 @@
 // о состоянии заявки; monospace — для дат/бордов/скоров/ключей.
 import React from 'react'
 import { get } from '../api.js'
+import { LiveTick } from '../Shell.jsx'
 import {
   STATUS_TONE, STATUS_GROUPS, APPLY_STATUS, statusRu, jobsRu, formatSalary,
   gradeOf, isRemote, relDateRu, useDocTitle,
 } from './lang.js'
 import './JobsPage.css'
+
+// тон чипа группы: отклик — зелёный, ждёт — янтарный, закрыта — приглушён
+const GROUP_TONE = { 'отклик': 'ok', 'ждёт': 'warn', 'закрыта': 'dim' }
 
 export const PAGE_SIZE = 24
 
@@ -26,36 +30,40 @@ export function StatusChip({ status }) {
   )
 }
 
-export function ScoreChip({ score }) {
-  // нет оценки — тире мелким моно: держит место в правом краю мета-строки,
-  // чтобы карточки без скора не «сдвигали» дату (чипом не делаем —
+export function ScoreChip({ score, big = false }) {
+  // нет оценки — тире мелким моно: держит место в правом краю карточки,
+  // чтобы карточки без скора не «сдвигали» строку (чипом не делаем —
   // тире не состояние, placeholder)
   if (score == null || score === '') {
     return <span className="jb-score jb-score-empty" title="нет оценки">—</span>
   }
   const v = typeof score === 'number' ? score.toFixed(1) : score
   const tone = score >= 4 ? 'good' : score >= 3.5 ? 'warn' : 'muted'
-  return <span className={`jb-chip jb-score tone-${tone}`}>{v}</span>
+  return <span className={`jb-chip jb-score tone-${tone}${big ? ' jb-score-big' : ''}`}
+    title="скор триажа/отчёта">{v}</span>
 }
 
-function JobCard({ j }) {
+// Редизайн карточки v4 (interface-design: иерархия — весом и порядком,
+// «метрика ведёт»): титул → компания·деньги → статус-строка. Дата
+// отклика (applied_at) важнее даты публикации — в «Откликах» показываем
+// её; скор — крупный бейдж в правом верхнем углу; письмо — явный бейдж
+// «письмо ушло», а не точка-гадание.
+function JobCard({ j, appliedView = false }) {
   const sal = formatSalary(j.salary)
-  const grade = gradeOf(j)  // hirehi: «[грейд: …]» в description
-  // hover-превью: полное название + компания + зарплата + дата ISO
-  // (карточка режет длинные строки, тултип показывает целое)
   const tip = [
     j.title || 'без названия',
     j.company || 'компания не указана',
     sal || 'зарплата не указана',
-    j.posted || '',
+    appliedView && j.applied_at ? `отклик: ${j.applied_at}`
+      : (j.posted || ''),
   ].filter(Boolean).join('\n')
   return (
-    <a className="jb-card" href={`#/job/${j.job_key}`} title={tip}
+    <a className={`jb-card${appliedView ? ' jb-card-applied' : ''}`}
+      href={`#/job/${j.job_key}`} title={tip}
       onClick={() => sessionStorage.setItem('jobs-nav', '1')}>
       <div className="jb-card-top">
         <span className="jb-title">{j.title || 'без названия'}</span>
-        {grade && <span className="jb-chip jb-grade">{grade}</span>}
-        <StatusChip status={j.status} />
+        <ScoreChip score={j.score} big />
       </div>
       <div className="jb-card-mid">
         <span className="jb-co">{j.company || 'компания не указана'}</span>
@@ -64,17 +72,66 @@ function JobCard({ j }) {
           : <span className="jb-sal-none">зарплата не указана</span>}
       </div>
       <div className="jb-card-meta">
-        <span className="jb-portal">{PORTAL_RU[j.portal] ?? j.portal ?? '?'}</span>
+        <StatusChip status={j.status} />
+        {j.has_letter ? (
+          <span className="jb-chip tone-info jb-letter"
+            title="сопроводительное отправлено — текст в детали">письмо</span>
+        ) : null}
         {isRemote(j) && <span className="jb-chip tone-good">удалённо</span>}
-        {j.has_jd && <span className="jb-tag" title="есть описание">●</span>}
-        {j.has_report && <span className="jb-tag" title="есть отчёт">▲</span>}
         <span className="jb-flex" />
-        <ScoreChip score={j.score} />
-        {j.posted && (
-          <span className="jb-date" title={j.posted}>{relDateRu(j.posted)}</span>
-        )}
+        <span className="jb-portal">{PORTAL_RU[j.portal] ?? j.portal ?? '?'}</span>
+        {appliedView && j.applied_at
+          ? <span className="jb-date jb-date-applied"
+            title={`отклик: ${j.applied_at}`}>
+            {relDateRu(j.applied_at)}
+          </span>
+          : j.posted && (
+            <span className="jb-date" title={j.posted}>
+              {relDateRu(j.posted)}
+            </span>
+          )}
       </div>
     </a>
+  )
+}
+
+// «Отклики» двумя секциями (директива 05.12: «в первую очередь
+// сегодняшние»): карточки со сегодня — первой секцией с сигнальной
+// строкой, остальное — под приглушённой «ранее». Список приходит
+// отсортированным по applied_at DESC.
+function AppliedSections({ items }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const isToday = (j) => (j.applied_at || '').startsWith(today)
+  const todays = items.filter(isToday)
+  const rest = items.filter((j) => !isToday(j))
+  const nWord = (n) => (n === 1 ? 'отклик' : n < 5 ? 'отклика' : 'откликов')
+  return (
+    <>
+      {todays.length > 0 && (
+        <>
+          <div className="jb-sec-label on">
+            сегодня · {todays.length} {nWord(todays.length)}
+          </div>
+          <div className="jb-grid">
+            {todays.map((j) => (
+              <JobCard key={j.job_key} j={j} appliedView />
+            ))}
+          </div>
+        </>
+      )}
+      {rest.length > 0 && (
+        <>
+          <div className="jb-sec-label">
+            {todays.length > 0 ? 'ранее' : 'последние отклики'}
+          </div>
+          <div className="jb-grid">
+            {rest.map((j) => (
+              <JobCard key={j.job_key} j={j} appliedView />
+            ))}
+          </div>
+        </>
+      )}
+    </>
   )
 }
 
@@ -105,16 +162,10 @@ function Pager({ page, pages, total, loading, setPage }) {
 }
 
 export default function JobsPage() {
-  const [theme, setTheme] = React.useState(() =>
-    localStorage.getItem('theme') ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  React.useEffect(() => {
-    if (theme === 'system') document.documentElement
-      .removeAttribute('data-theme')
-    else document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
-  }, [theme])
-
+  // «Отклики» — фронт моей работы (отклик/ответ/ждёт), «Поток» — все
+  // новые с чипами групп. Дефолт «Отклики» (директива 01.12: «не вижу
+  // тех откликов, которые были сделаны» — теперь их не пропустить).
+  const [view, setView] = React.useState('applied')
   const [portal, setPortal] = React.useState('')
   const [status, setStatus] = React.useState('')
   const [scoreMin, setScoreMin] = React.useState('')
@@ -131,28 +182,46 @@ export default function JobsPage() {
     const t = setTimeout(() => { setQ(qInput.trim()) }, 400)
     return () => clearTimeout(t)
   }, [qInput])
-  React.useEffect(() => { setPage(1) }, [portal, status, scoreMin, sort, q])
+  React.useEffect(() => { setPage(1) }, [portal, status, scoreMin, sort, q, view])
 
+  const effStatus = view === 'applied'
+    ? 'отклик,ответ,ждёт' : status
+  const effSort = view === 'applied' && sort === 'posted'
+    ? 'applied' : sort
   const path = React.useMemo(() => {
     const p = new URLSearchParams()
     if (portal) p.set('portal', portal)
-    if (status) p.set('status', status)
+    if (effStatus) p.set('status', effStatus)
     if (scoreMin) p.set('score_min', scoreMin)
     if (q) p.set('q', q)
-    p.set('sort', sort)
+    p.set('sort', effSort)
     p.set('page', String(page))
     return `/api/jobs?${p}`
-  }, [portal, status, scoreMin, q, sort, page])
+  }, [portal, effStatus, scoreMin, q, effSort, page])
 
+  // живой канал: перечитка ТОЛЬКО при изменении индекса и БЕЗ
+  // скелетона — карточки остаются на экране, данные подменяются
+  // тихо (анти-паттерн «skeleton flash on refetch»); юзер-действия
+  // (фильтры/страница/поиск) меняют path → обычная загрузка
+  const tick = React.useContext(LiveTick)
+  const liveN = (tick.changed ?? []).includes('index.db')
+    ? tick.n : (tick.changed ?? []).includes('events.jsonl') ? tick.n : 0
+  const prevPath = React.useRef(null)
   React.useEffect(() => {
+    const silent = prevPath.current === path  // тот же путь → тик
+    prevPath.current = path
     let live = true
-    setLoading(true)
-    setErr(null)
+    if (!silent) {
+      setLoading(true)
+      setErr(null)
+    }
     get(path)
       .then((d) => { if (live) { setData(d); setLoading(false) } })
-      .catch((e) => { if (live) { setErr(String(e)); setLoading(false) } })
+      .catch((e) => {
+        if (live && !silent) { setErr(String(e)); setLoading(false) }
+      })  // тихий фейл: держим прошлый кадр
     return () => { live = false }
-  }, [path])
+  }, [path, liveN])
 
   const total = data?.total ?? 0
   const items = data?.items ?? []
@@ -165,32 +234,38 @@ export default function JobsPage() {
     : 'Вакансии · careerops-ru')
 
   return (
-    <div className="app">
-      <div className="topbar">
-        <h1>careerops-ru · вакансии</h1>
-        <span className="sub">все вакансии конвейера</span>
-        <span className="spacer" />
-        <a className="jp-nav-link" href="#/">Монитор</a>
-        <a className="jp-nav-link" href="#/profile">Профиль</a>
-        <a className="jp-nav-link" href="#/arch">Карта архитектуры</a>
-        <button className="theme-btn" onClick={() =>
-          setTheme(theme === 'dark' ? 'light' : 'dark')}>
-          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
-        </button>
+    <>
+      <div className="page-head">
+        <h1>Вакансии</h1>
+        <span className="sub">{view === 'applied'
+          ? 'мои отклики и их судьба' : 'все вакансии конвейера'}</span>
+      </div>
+
+      <div className="jb-views" role="tablist" aria-label="Режим витрины">
+        <button type="button"
+          className={`jb-view${view === 'applied' ? ' on' : ''}`}
+          role="tab" aria-selected={view === 'applied'}
+          onClick={() => setView('applied')}>Отклики</button>
+        <button type="button"
+          className={`jb-view${view === 'flow' ? ' on' : ''}`}
+          role="tab" aria-selected={view === 'flow'}
+          onClick={() => setView('flow')}>Поток</button>
+        <span className="jb-views-sub">
+          {view === 'applied'
+            ? 'мои заявки: отклик отправлен · есть ответ · ждут тебя'
+            : 'все вакансии конвейера по группам'}
+        </span>
       </div>
 
       <div className="jb-filters">
+        <input value={qInput} onChange={(e) => setQInput(e.target.value)}
+          placeholder="поиск: титул, компания, описание, номер hh…"
+          aria-label="Поиск" type="search" />
         <select value={portal} onChange={(e) => setPortal(e.target.value)}
           aria-label="Борд">
           <option value="">все борды</option>
           {Object.entries(PORTAL_RU).filter(([k]) => k !== 'dreamjob')
             .map(([k, ru]) => <option key={k} value={k}>{ru}</option>)}
-        </select>
-        <select value={status} onChange={(e) => setStatus(e.target.value)}
-          aria-label="Статус">
-          <option value="">все статусы</option>
-          {STATUS_GROUPS.map((g) =>
-            <option key={g.code} value={g.code}>{g.label}</option>)}
         </select>
         <select value={scoreMin} onChange={(e) => setScoreMin(e.target.value)}
           aria-label="Минимальный скор">
@@ -200,15 +275,27 @@ export default function JobsPage() {
           <option value="4.0">скор ≥ 4.0</option>
           <option value="4.5">скор ≥ 4.5</option>
         </select>
-        <input value={qInput} onChange={(e) => setQInput(e.target.value)}
-          placeholder="поиск по титулам и описаниям…"
-          aria-label="Поиск" type="search" />
         <select value={sort} onChange={(e) => setSort(e.target.value)}
           aria-label="Сортировка">
           <option value="posted">свежие</option>
           <option value="score">по скору</option>
         </select>
       </div>
+
+      {/* быстрые группы статусов — только в «Потоке»: в «Откликах»
+          группы и так зафиксированы режимом */}
+      {view === 'flow' && <div className="jb-groups" role="tablist"
+        aria-label="Группы статусов">
+        <button type="button" className={`jb-g ${status === '' ? 'on' : ''}`}
+          onClick={() => setStatus('')}>все</button>
+        {STATUS_GROUPS.map((g) => (
+          <button key={g.code} type="button"
+            className={`jb-g tone-${GROUP_TONE[g.code] ?? ''} ${status === g.code ? 'on' : ''}`}
+            onClick={() => setStatus(status === g.code ? '' : g.code)}>
+            {g.label}
+          </button>
+        ))}
+      </div>}
 
       {err && (
         <div className="jb-error"><b>API недоступен:</b> {err}<br />
@@ -235,9 +322,11 @@ export default function JobsPage() {
         </div>
       ) : (
         <>
-          <div className="jb-grid">
-            {items.map((j) => <JobCard key={j.job_key} j={j} />)}
-          </div>
+          {view === 'applied'
+            ? <AppliedSections items={items} />
+            : <div className="jb-grid">
+              {items.map((j) => <JobCard key={j.job_key} j={j} />)}
+            </div>}
           <Pager page={page} pages={pages} total={total}
             loading={loading} setPage={setPage} />
         </>
@@ -247,6 +336,6 @@ export default function JobsPage() {
         данные: data/index.db — через core/dashboard_api.py ·
         подробности по клику на карточку
       </footer>
-    </div>
+    </>
   )
 }

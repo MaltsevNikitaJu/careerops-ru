@@ -65,9 +65,13 @@ def t_profile():
     assert p["target_roles"]["primary"][0]["archetype"] == "frontend"
     assert p["compensation"]["minimum"] > 0, "флор не задан"
     assert isinstance(p["location"]["remote_only"], bool)
-    assert p["score_thresholds"]["apply"] >= 4.0, "apply-порог ниже 4.0"
-    assert p["score_thresholds"]["strong_apply"] > p["score_thresholds"]["apply"] \
-        > p["score_thresholds"]["triage_pass"] > p["score_thresholds"]["maybe"]
+    # apply-порог настраивается пультом профиля (01.12: Никита поставил
+    # 3.5 — директива «скор 3.5»); проверяем диапазон и порядок ступеней,
+    # а не зашитую «этическую линию 4.0» (пороги пишет put_threshold)
+    assert 3.5 <= p["score_thresholds"]["apply"] <= 4.5, \
+        "apply-порог вне диапазона пульта 3.5–4.5"
+    assert p["score_thresholds"]["strong_apply"] >= p["score_thresholds"]["apply"] \
+        >= p["score_thresholds"]["triage_pass"] >= p["score_thresholds"]["maybe"]
     assert len(p["hard_dealbreakers"]) >= 5
     fc = p["followup_cadence"]
     assert fc["applied_first"] >= 3 and fc["applied_max"] >= 1
@@ -382,16 +386,33 @@ from lib.score_action import (recommendation_for, triage_verdict,
 
 
 def t_score():
-    assert recommendation_for(4.6)["action"] == "strong_apply"
-    assert recommendation_for(4.2)["action"] == "apply"
-    assert recommendation_for(3.6)["action"] == "maybe_pass"
-    assert recommendation_for(3.2)["action"] == "maybe"
-    assert recommendation_for(2.4)["action"] == "skip"
-    assert recommendation_for(4.8, hard_stop=True)["action"] == "skip", "DQ форсирует"
-    r = recommendation_for(4.2, suspicious=True)
-    assert "research_first" in r["reason"], "Suspicious → research"
-    assert triage_verdict(3.6) == "PASS" and triage_verdict(3.2) == "MARGINAL" \
-        and triage_verdict(2.9) == "FAIL"
+    # банды проверяем на ДЕФОЛТАХ таблицы: локальный профиль Никиты
+    # настраивает apply пультом (01.12: 3.5) — это фича, не регрессия;
+    # дефолты = чистый клон без profile.yml
+    import lib.score_action as _sa
+    _saved = _sa._TH_CACHE
+    _sa._TH_CACHE = None  # сброс кэша…
+    _sa._TH_CACHE = {"strong_apply": 4.5, "apply": 4.0,
+                     "maybe": 3.0, "triage_pass": 3.5}  # …и фиксация дефолтов
+    try:
+        assert recommendation_for(4.6)["action"] == "strong_apply"
+        assert recommendation_for(4.2)["action"] == "apply"
+        assert recommendation_for(3.6)["action"] == "maybe_pass"
+        assert recommendation_for(3.2)["action"] == "maybe"
+        assert recommendation_for(2.4)["action"] == "skip"
+        assert recommendation_for(4.8, hard_stop=True)["action"] == "skip", \
+            "DQ форсирует"
+        r = recommendation_for(4.2, suspicious=True)
+        assert "research_first" in r["reason"], "Suspicious → research"
+        assert triage_verdict(3.6) == "PASS" and triage_verdict(3.2) == "MARGINAL" \
+            and triage_verdict(2.9) == "FAIL"
+        # настраиваемость: apply=3.8 из профиля поднимает maybe в apply
+        _sa._TH_CACHE = {"strong_apply": 4.5, "apply": 3.8,
+                         "maybe": 3.0, "triage_pass": 3.5}
+        assert recommendation_for(3.9)["action"] == "apply", \
+            "порог из профиля не применяется"
+    finally:
+        _sa._TH_CACHE = _saved
     assert STRONG_APPLY > APPLY > TRIAGE_PASS > 3.0
     return True
 
@@ -1254,16 +1275,16 @@ def t_engine_locks():
     (d / ".lock-junk").write_text("не-pid", encoding="utf-8")
     assert ProfileLock(d, name="junk").acquire() is True, \
         "мусор в локе должен перезаписываться"
-    # fail-closed (security-фикс): живой-но-недоступный PID — os.kill кидает
-    # PermissionError → acquire отказывает и НЕ перезаписывает чужой лок
+    # fail-closed (security-фикс): живой-но-недоступный PID — зонд не
+    # может доказать смерть → «жив» → acquire отказывает и НЕ
+    # перезаписывает чужой лок. Зонд — core/procutil.pid_alive (01.12:
+    # os.kill(pid,0) на Windows — CTRL_C_EVENT, из чужой консоли врёт);
+    # патчим его же, семантика проверки не меняется
     import engine.core.locks as locks_mod
+    import core.procutil as procutil_mod
     (d / ".lock-guarded").write_text("4242", encoding="utf-8")
-    real_kill = os.kill
-
-    def _deny(pid, sig):
-        raise PermissionError(5, "Отказано в доступе")
-
-    locks_mod.os.kill = _deny
+    real_alive = procutil_mod.pid_alive
+    procutil_mod.pid_alive = lambda pid: True  # «жив, но не спросить»
     try:
         lg = ProfileLock(d, name="guarded")
         assert lg.acquire() is False, "недоступный живой PID должен отказывать"
@@ -1271,7 +1292,7 @@ def t_engine_locks():
             "чужой живой лок перезаписан (fail-open)"
         assert lg.held is False
     finally:
-        locks_mod.os.kill = real_kill
+        procutil_mod.pid_alive = real_alive
     with ProfileLock(d, name="ctx") as lc:
         assert lc.held is True and (d / ".lock-ctx").exists()
     assert not (d / ".lock-ctx").exists(), "выход из with не снял лок"
@@ -1586,16 +1607,25 @@ def t_paths_local():
     for t in ("Frontend-разработчик", "Vue.js разработчик", "", None):
         assert gr.pick_fullstack(t) is False, f"pick_fullstack({t!r}) истинно"
 
-    # A-3: gate_decision — движок только для ≥4.0; maybe_pass (3.5–3.99,
-    # «триаж прошёл, полная оценка ещё не делалась») раньше проваливался
-    # в движок из-за мёртвого условия на action
-    for s, want in [(0.0, "skip"), (2.9, "skip"),
-                    (3.0, "maybe"), (3.4, "maybe"),
-                    (3.5, "maybe"), (3.7, "maybe"), (3.99, "maybe"),
-                    (4.0, "engine"), (4.4, "engine"),
-                    (4.5, "engine"), (5.0, "engine")]:
-        got = gr.gate_decision(s)
-        assert got == want, f"gate_decision({s}) = {got} ≠ {want}"
+    # A-3: gate_decision — движок только для ≥ apply; maybe_pass
+    # («триаж прошёл, полная оценка ещё не делалась») раньше проваливался
+    # в движок из-за мёртвого условия на action. Проверяем на ДЕФОЛТАХ
+    # score_action (профиль Никиты 01.12 ставит apply=3.5 пультом —
+    # локальный конфиг не должен менять semantics дефолтного теста)
+    import lib.score_action as _sa
+    _saved_th = _sa._TH_CACHE
+    _sa._TH_CACHE = {"strong_apply": 4.5, "apply": 4.0,
+                     "maybe": 3.0, "triage_pass": 3.5}
+    try:
+        for s, want in [(0.0, "skip"), (2.9, "skip"),
+                        (3.0, "maybe"), (3.4, "maybe"),
+                        (3.5, "maybe"), (3.7, "maybe"), (3.99, "maybe"),
+                        (4.0, "engine"), (4.4, "engine"),
+                        (4.5, "engine"), (5.0, "engine")]:
+            got = gr.gate_decision(s)
+            assert got == want, f"gate_decision({s}) = {got} ≠ {want}"
+    finally:
+        _sa._TH_CACHE = _saved_th
 
     # A-5: find_score — свежий отчёт (mtime) приоритетнее алфавитного
     # первого, vid матчится по границам числа (111111 ≠ 1111112)
@@ -1974,6 +2004,48 @@ check("map_row/статусы/score N/A/идемпотентность/events=im
 
 # Секция Task 11: живой прогон rabota_respond НЕ тестируется (браузер/антибот) —
 # семантика покрыта чистыми функциями и фейковым _spawn/_sleep на tmp-трекере.
+print("=== 36b. Ранг-гвард: одна компания — один ранг (05.12) ===")
+
+
+def t_rank_gate():
+    import sqlite3 as _sq
+    import tempfile as _tf
+    from lib import rank_gate as rg
+    assert rg.rank_of("Senior Fullstack") == "senior"
+    assert rg.rank_of("младший разработчик") == "junior"
+    assert rg.rank_of("Ведущий программист 1С") == "lead"
+    assert rg.rank_of("Стажер Python") == "intern"
+    assert rg.rank_of("Middle+/Senior Vue") == "middle"         or rg.rank_of("Middle+/Senior Vue") == "senior"  # любой маркер
+    assert rg.rank_of("Frontend-разработчик") == ""
+    assert rg.norm_company('ООО «Ромашка»') == rg.norm_company("Ромашка")         == rg.norm_company("  ромашка ")
+    d = Path(_tf.mkdtemp())
+    db = d / "index.db"
+    con = _sq.connect(db)
+    con.executescript(
+        "CREATE TABLE jobs (company TEXT, title TEXT, applied_at TEXT);"
+        "INSERT INTO jobs VALUES ('ООО Ромашка','Junior QA','2026-12-01');"
+        "INSERT INTO jobs VALUES ('Лютик','Senior Dev','2026-12-01');"
+        "INSERT INTO jobs VALUES ('Пусто','Dev','');")
+    con.commit()
+    con.close()
+    assert rg.applied_company_ranks(db) == {"ромашка": {"junior"},
+                                            "лютик": {"senior"}}
+    assert rg.rank_conflict("Ромашка", "Junior Dev", db) == ""
+    assert "junior" in rg.rank_conflict("ООО «Ромашка»",
+                                        "Senior Dev", db)
+    assert rg.rank_conflict("Ромашка", "Разработчик", db) == ""  # ранг неясен
+    assert rg.rank_conflict("Другая", "Senior Dev", db) == ""
+    # гейт-раннер и wave_rabota подключили гвард (по исходнику — регрессия
+    # на выпиливание)
+    gr_src = (BASE / "core" / "gate_runner.py").read_text(encoding="utf-8")
+    wr_src = (BASE / "core" / "wave_rabota.py").read_text(encoding="utf-8")
+    assert "rank_conflict" in gr_src, "гейт-раннер без ранг-гварда"
+    assert "applied_company_ranks" in wr_src, "rabota-волна без ранг-гварда"
+    return True
+
+
+check("ранги/норм-компания/конфликт/подключение в гейты", t_rank_gate)
+
 print("=== 37. Волна rabota: wave_rabota.py — допуск/трекер/стопы/паузы ===")
 
 
@@ -2724,7 +2796,11 @@ def t_vitrina_api():
                      "first_seen": "2026-11-20", "salary": "",
                      "status": "responded", "score": 4.6,
                      "decision": "strong_apply", "tracker_num": "3",
-                     "hh_id": "777777", "has_jd": True,
+                     "hh_id": "777777",
+                     # 05.12: applied_at из заявки трекера, has_letter —
+                     # по канону data/letters/ (в мини-каноне писем нет)
+                     "applied_at": "2026-11-21", "has_letter": 0,
+                     "has_jd": True,
                      "has_report": True}, alpha
     jun = next(i for i in r["items"] if i["job_key"] == "hh:111111")
     assert jun["has_jd"] is True and jun["has_report"] is False \

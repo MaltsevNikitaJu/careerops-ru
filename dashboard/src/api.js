@@ -58,12 +58,13 @@ export async function post(path, body) {
   return r.json()
 }
 
-export function useApi(paths) {
+export function useApi(paths, liveTick = 0) {
   const [data, setData] = React.useReducer(
     (s, a) => ({ ...s, ...a }), {})
   const [err, setErr] = React.useState(null)
   React.useEffect(() => {
     let live = true
+    setErr(null)
     Promise.all(paths.map((p) => get(p).then(
       (d) => [p, d], (e) => { throw e })))
       .then((pairs) => {
@@ -71,6 +72,6 @@ export function useApi(paths) {
       })
       .catch((e) => live && setErr(String(e)))
     return () => { live = false }
-  }, [paths.join(',')])
+  }, [paths.join(','), liveTick])
   return [data, err]
 }

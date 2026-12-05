@@ -68,14 +68,14 @@ SOURCES: dict[str, Path] = {
 
 JOBS_COLS = ("job_key", "url", "title", "company", "portal", "posted",
              "first_seen", "salary", "status", "score", "decision",
-             "tracker_num", "hh_id")
+             "tracker_num", "hh_id", "applied_at", "has_letter")
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS jobs (
         job_key TEXT PRIMARY KEY, url TEXT, title TEXT, company TEXT,
         portal TEXT, posted TEXT, first_seen TEXT, salary TEXT,
         status TEXT, score REAL, decision TEXT, tracker_num TEXT,
-        hh_id TEXT)""",
+        hh_id TEXT, applied_at TEXT, has_letter INTEGER DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS jd_texts (
         job_key TEXT PRIMARY KEY, raw TEXT)""",
     """CREATE TABLE IF NOT EXISTS events (
@@ -404,10 +404,11 @@ def _collect(sources: dict[str, Path]):
                 "salary": "", "status": a["status"] or "applied",
                 "score": None, "decision": "",
                 "tracker_num": a["num"], "hh_id": hh_id,
+                "applied_at": a["date"], "has_letter": 0,
             }
             continue
         j = jobs[key]
-        fill(j, tracker_num=a["num"])
+        fill(j, tracker_num=a["num"], applied_at=a["date"])
         if a["status"]:
             j["status"] = a["status"]  # статус заявки каноничнее статуса скана
         if j["score"] is None and a["score"]:
@@ -415,6 +416,20 @@ def _collect(sources: dict[str, Path]):
                 j["score"] = float(a["score"].split("/")[0])
             except ValueError:
                 pass
+
+    # has_letter — честный 0/1 (fromkeys даёт '', SQLite сохранит как '')
+    for j in jobs.values():
+        if j.get("has_letter") in ("", None):
+            j["has_letter"] = 0
+    # письма (канон engine/hh_worker): есть файл → карточка знает,
+    # что сопроводительное реально ушло (бейдж «письмо» в витрине)
+    letters_dir = BASE / "data" / "letters"
+    if letters_dir.is_dir():
+        for f in letters_dir.glob("hh-*.md"):
+            key = "hh:" + f.stem[3:]
+            j = jobs.get(key)
+            if j is not None:
+                j["has_letter"] = 1
 
     events = _ledger_rows(sources["status-log.tsv"])
     return jobs, jds, reports, events
@@ -471,7 +486,7 @@ def rebuild(db_path: Path = DB_PATH, sources: dict[str, Path] | None = None
             for st in SCHEMA:
                 con.execute(st)
             con.executemany(
-                "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [tuple(j[c] for c in JOBS_COLS) for j in jobs.values()])
             con.executemany("INSERT INTO jd_texts VALUES (?,?)",
                             list(jds.items()))

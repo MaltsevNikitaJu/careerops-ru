@@ -20,23 +20,20 @@ class ProfileLock:
             try:
                 old = self.lock.read_text().strip()
                 if old:
-                    # проверить, жив ли процесс
+                    # проверить, жив ли процесс. os.kill(pid, 0) на Windows
+                    # — НЕ зонд: CTRL_C_EVENT==0 уходит в консольные события
+                    # и врёт из чужой сессии; единый безопасный зонд —
+                    # core/procutil.pid_alive (OpenProcess+GetExitCodeProcess)
+                    from core.procutil import pid_alive
                     try:
-                        os.kill(int(old), 0)
+                        pid = int(old)
+                    except ValueError:
+                        pid = None
+                    if pid is not None and pid_alive(pid):
                         print(f"LOCK ЗАНЯТ PID {old} — отказ. "
                               f"Убей: taskkill /PID {old} /F")
                         return False
-                    except (ProcessLookupError, ValueError):
-                        pass  # PID не существует / мусор — лок протух
-                    except PermissionError:
-                        # процесс жив, но доступа к нему нет (чужой/повышенный):
-                        # fail-closed — чужой живой лок НЕ перезаписываем
-                        print(f"LOCK ЗАНЯТ PID {old} (нет доступа) — отказ. "
-                              f"Убей: taskkill /PID {old} /F")
-                        return False
-                    except OSError:
-                        # Windows: мёртвый PID даёт OSError(22) — протух
-                        pass
+                    # PID не существует / мусор — лок протух, перезапишем
             except Exception:
                 pass
         self.lock.write_text(str(os.getpid()))

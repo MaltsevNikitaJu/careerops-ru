@@ -144,6 +144,32 @@ def run(vid: str, letter: Path | None, live: bool) -> int:
         return 2
     print(f"✓ liveness: {liv}")
 
+    # 2b) ранг-конфликт компании: в одну компанию не откликаемся на
+    # разноранговые позиции (джун + сеньор — рекрутерам не нравится,
+    # директива 05.12). Компания кандидата — из индекса (трекер от
+    # гейт-раннера компанию не пишет); индекса нет → правила нет
+    try:
+        from lib.rank_gate import rank_conflict
+        import sqlite3
+        con = sqlite3.connect(
+            f"file:{(BASE / 'data' / 'index.db').as_posix()}?mode=ro",
+            uri=True)
+        try:
+            row = con.execute(
+                "SELECT company, title FROM jobs WHERE job_key = ?",
+                (f"hh:{vid}",)).fetchone()
+        finally:
+            con.close()
+        if row:
+            conflict = rank_conflict(row[0], row[1] or title)
+            if conflict:
+                print(f"⛔ {conflict}")
+                return 2
+            if row[0]:
+                print(f"✓ ранг-гвард: «{row[0].strip()}» чисто")
+    except Exception:
+        pass  # индекса нет/читается — не повод ронять отклик
+
     # 3) dealbreaker: офис без удалёнки в строке пайпа (грубая проверка)
     if title and re.search(r"офис|на месте работодателя", title, re.I):
         print(f"⛔ dealbreaker: офис в титуле")

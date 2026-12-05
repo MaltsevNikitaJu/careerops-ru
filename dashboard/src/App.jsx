@@ -3,12 +3,39 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, Cell, AreaChart, Area, ReferenceLine, LabelList,
 } from 'recharts'
-import { useApi, post } from './api.js'
+import { useApi, post, get } from './api.js'
 import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
 import ProfilePage from './profile/ProfilePage.jsx'
+import Shell, { LiveTick } from './Shell.jsx'
 import { statusRu, decisionRu, useDocTitle } from './jobs/lang.js'
+
+// Живой опрос с грейсфул-фолбеком: роута может не быть (старый API/мок) —
+// отсутствие не должно ронять страницу. Возвращает [data, refresh].
+// Подписка на живой канал адресная: files — какие изменения мне важны
+// (например, conveyor-state.json для статуса демона); чужие файлы
+// перечитку не запускают — страницу не дёргаем без причины.
+function usePoll(path, ms, files = null) {
+  const [d, setD] = React.useState(null)
+  const alive = React.useRef(true)
+  const live = React.useContext(LiveTick)
+  const tick = React.useCallback(() => get(path)
+    .then((r) => alive.current && setD(r))
+    .catch(() => alive.current && setD(undefined)), [path])
+  React.useEffect(() => {
+    alive.current = true
+    tick()
+    const t = setInterval(tick, ms)
+    return () => { alive.current = false; clearInterval(t) }
+  }, [tick, ms])
+  const relevant = !files || (live.changed ?? []).some((f) =>
+    files.includes(f))
+  React.useEffect(() => {
+    if (live.n > 0 && relevant) tick()
+  }, [live.n])
+  return [d, tick]
+}
 
 function useHashRoute() {
   const [h, setH] = React.useState(() => window.location.hash)
@@ -47,13 +74,43 @@ function Tip({ active, payload, label }) {
   )
 }
 
-function Tile({ label, value, note }) {
+// Конвейерная лента — подпись монитора: стадии процесса со счётчиками,
+// соединённые потоком. Заменяет v1-плитки (те же числа, но теперь они
+// рассказывают путь вакансии, а не лежат рядом). Числа — пропорциональные
+// (крупный одиночный размер), ru-разрядка.
+const fmt = (n) => (n ?? 0).toLocaleString('ru-RU')
+
+function Conveyor({ ov }) {
+  const stages = [
+    ['Скан', fmt(ov?.scan?.total), 'база скана'],
+    ['Инбокс', fmt(ov?.pipeline?.pending), 'ждут оценки'],
+    ['Прошли', fmt(ov?.pipeline?.processed), 'конвейер'],
+    ['Триаж', fmt(ov?.triage?.total ?? 0), 'вердиктов'],
+    ['Отчёты', fmt(ov?.reports), 'полная оценка'],
+  ]
   return (
-    <div className="tile">
-      <div className="label">{label}</div>
-      <div className="value">{value}</div>
-      {note ? <div className="note">{note}</div> : null}
-    </div>
+    <section className="conveyor" aria-label="Конвейер по стадиям">
+      {stages.map(([label, value, note], i) => (
+        <React.Fragment key={label}>
+          {i > 0 && <span className="cnv-link" aria-hidden="true" />}
+          <div className="cnv-node">
+            <span className="cnv-label">{label}</span>
+            <span className="cnv-value">{value}</span>
+            <span className="cnv-note">{note}</span>
+          </div>
+        </React.Fragment>
+      ))}
+      <div className="cnv-tail">
+        <div className="cnv-mini">
+          <b>{fmt(ov?.ghost_clusters)}</b>
+          <span>повторы вакансий</span>
+        </div>
+        <div className="cnv-mini">
+          <b>{fmt(ov?.followups_due)}</b>
+          <span>напоминания</span>
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -273,8 +330,9 @@ function ActionPanel() {
       <p className="sub">такты идут отдельным процессом; повтор — не чаще
         раза в минуту на действие</p>
       <div className="mon-actions">
-        {ACTIONS_RU.map(([name, label, note]) => (
-          <button key={name} type="button" className="theme-btn mon-btn"
+        {ACTIONS_RU.map(([name, label, note], i) => (
+          <button key={name} type="button"
+            className={i === 0 ? 'btn-solid mon-btn' : 'theme-btn mon-btn'}
             disabled={busy !== null} onClick={() => run(name)}
             title={note}>
             {busy === name ? 'Запускаю…'
@@ -307,7 +365,7 @@ function WaitPanel({ queue }) {
               {c.title || `hh:${c.vid}`}
             </a>
             <span className="mon-wait-meta">
-              {[c.status, c.ts].filter(Boolean).join(' · ')}
+              {[c.status, c.ts].filter(Boolean).join('  ')}
             </span>
           </li>
         ))}
@@ -316,41 +374,151 @@ function WaitPanel({ queue }) {
   )
 }
 
+// Полоса «Сегодня» — результат дня одним взглядом (директива «я хочу
+// видеть результат»): отклики за сегодня, новые вакансии, ждут капч,
+// собеседования. Живёт на LiveTick: новый отклик — цифра мигает без
+// перезагрузки.
+function TodayStrip({ today, queue, chats }) {
+  if (!today) return null
+  const negs = chats?.negotiations ?? []
+  const interviews = negs.filter((n) => n.status === 'interview').length
+  const cells = [
+    ['откликов сегодня', today.applied ?? 0, 'ok'],
+    ['новых вакансий', today.new_jobs ?? 0, ''],
+    ['ждут капч', queue?.queue?.length ?? 0,
+      (queue?.queue?.length ?? 0) > 0 ? 'warn' : ''],
+    ['собеседований', interviews, interviews > 0 ? 'ok' : ''],
+  ]
+  return (
+    <div className="today-strip" role="status">
+      {cells.map(([label, v, tone]) => (
+        <span key={label} className={`ts-cell${tone ? ` ts-${tone}` : ''}`}>
+          <b>{v}</b> {label}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+// Живой статус демона автоконвейера: «работает» с пульсом и числами
+// вместо ручного баннера «режим стройки» (тот врал — демон не был
+// подключён вовсе). Ожидание становится информативным: видно, какой
+// шаг идёт и сколько откликов упало с старта. Кнопка — та самая
+// «включить всё»: старт/стоп демона (софт-стоп — шаг дочитывается).
+function ConveyorStatus({ st, refresh }) {
+  const [busy, setBusy] = React.useState(false)
+  const [msg, setMsg] = React.useState(null)
+  const toggle = async (act) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await post(`/api/conveyor/${act}`, {})
+      setMsg(r.note || (act === 'start' && r.started
+        ? 'демон пошёл' : 'ок'))
+      refresh()
+    } catch (e) {
+      setMsg(actErrText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!st) return null
+  const on = st.running
+  return (
+    <div className={`cnv-status${on ? ' on' : ''}`} role="status">
+      <span className={`cnv-dot${on ? '' : ' off'}`} aria-hidden="true" />
+      {on
+        ? <>
+          <b>Конвейер работает</b>
+          <span className="cs-meta">
+            {st.mode === 'dry' ? 'прогон' : 'бой'} · цикл {st.cycles ?? 0}
+            {' '}· откликов {st.applies ?? 0}
+          </span>
+          {st.current_step
+            ? <span className="cs-step">сейчас: {st.current_step}</span>
+            : (st.last_cycle ?? []).length
+              ? <span className="cs-step">
+                {(st.last_cycle ?? []).slice(-1)[0].step}
+              </span> : null}
+        </>
+        : <>
+          <b>Конвейер остановлен</b>
+          <span className="cs-meta">{st.note ||
+            'скан → JD → триаж → волны откликов → чаты, цикл 40 мин'}</span>
+        </>}
+      <button type="button"
+        className={on ? 'theme-btn cnv-ctl' : 'btn-solid cnv-ctl'}
+        disabled={busy}
+        onClick={() => toggle(on ? 'stop' : 'start')}>
+        {busy ? '…' : on ? 'Остановить' : 'Включить конвейер'}
+      </button>
+      {msg && <span className="cs-note" role="status">{msg}</span>}
+    </div>
+  )
+}
+
+// Переговоры hh (из data/reply-candidates.json, собирает демон):
+// статусы работодателей по откликам — «собеседование/отказ/просмотрен».
+const NEG_RU = {
+  interview: 'собеседование', responded: 'есть ответ', offer: 'оффер',
+  rejected: 'отказ', discarded: 'списан', unknown: '—',
+}
+function ChatsCard({ chats }) {
+  const negs = chats?.negotiations ?? []
+  if (!negs.length) return null
+  const by = (s) => negs.filter((n) => n.status === s).length
+  const head = [
+    ['interview', 'собеседований'], ['responded', 'ответов'],
+    ['offer', 'офферов'], ['rejected', 'отказов'],
+  ]
+  return (
+    <div className="card">
+      <h2>Переговоры hh</h2>
+      <p className="sub">статусы работодателей по откликам — собирается
+        конвейером каждый цикл; полная история в data/reply-candidates.json</p>
+      <div className="neg-stats">
+        {head.map(([k, ru]) => (
+          <span key={k} className={`neg-st t-${k}`}>
+            <b>{by(k)}</b> {ru}
+          </span>
+        ))}
+      </div>
+      <table className="tbl">
+        <thead><tr><th>Вакансия</th><th>Компания</th><th>Статус</th>
+          <th>Дата</th></tr></thead>
+        <tbody>{negs.slice(0, 10).map((n, i) => (
+          <tr key={i}>
+            <td>{n.vacancy_title}</td>
+            <td>{n.company}</td>
+            <td>{NEG_RU[n.status] ?? n.status_tag_text}</td>
+            <td className="neg-date">{n.date_text}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  )
+}
+
 function Monitor() {
+  const live = React.useContext(LiveTick)
+  const liveN = (live.changed ?? []).some((f) =>
+    f === 'index.db' || f === 'events.jsonl'
+    || f === 'conveyor-state.json') ? live.n : 0
   const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
     '/api/scores', '/api/ghosts', '/api/followups', '/api/events',
-    '/api/captcha-queue'])
+    '/api/captcha-queue'], liveN)
+  const [conv, refreshConv] = usePoll('/api/conveyor-state', 15000,
+    ['conveyor-state.json'])
+  const [chats] = usePoll('/api/chats', 60000,
+    ['reply-candidates.json', 'events.jsonl'])
   useDocTitle('Монитор · careerops-ru')
-  const [theme, setTheme] = React.useState(() =>
-    localStorage.getItem('theme') ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  React.useEffect(() => {
-    if (theme === 'system') document.documentElement
-      .removeAttribute('data-theme')
-    else document.documentElement.dataset.theme = theme
-    localStorage.setItem('theme', theme)
-  }, [theme])
   const ov = data['/api/overview']
   const has = Boolean(ov)
   return (
-    <div className="app">
-      <div className="topbar">
-        <h1>careerops-ru · монитор</h1>
+    <>
+      <div className="page-head">
+        <h1>Монитор</h1>
         <span className="sub">числа для решений, не приказы</span>
-        <span className="spacer" />
-        <a className="theme-btn" href="#/jobs"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Вакансии</a>
-        <a className="theme-btn" href="#/profile"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Профиль</a>
-        <a className="theme-btn" href="#/arch"
-          style={{ textDecoration: 'none', display: 'inline-block' }}>
-          Карта архитектуры</a>
-        <button className="theme-btn" onClick={() =>
-          setTheme(theme === 'dark' ? 'light' : 'dark')}>
-          {theme === 'dark' ? 'Светлая' : 'Тёмная'}
-        </button>
       </div>
 
       {err && <div className="banner-off">API недоступен: {err}<br />
@@ -358,34 +526,22 @@ function Monitor() {
 
       {has && (
         <>
-          <div className="banner-off">
-            <b>Режим стройки:</b> конвейер откликов выключен — воронка
-            и трекер честно пустые. Ингест и оценка работают.
-          </div>
+          <ConveyorStatus st={conv} refresh={refreshConv} />
+          <TodayStrip today={ov.today} queue={data['/api/captcha-queue']}
+            chats={chats} />
+          <Conveyor ov={ov} />
           <ActionPanel />
-          <WaitPanel queue={data['/api/captcha-queue']?.queue} />
-          <div className="kpi-row">
-            <Tile label="База скана" value={ov.scan.total}
-              note="всего записей" />
-            <Tile label="Ждут оценки" value={ov.pipeline.pending}
-              note="строк в пайплайне" />
-            <Tile label="Отработаны" value={ov.pipeline.processed}
-              note="прошли конвейер" />
-            <Tile label="Триаж" value={ov.triage.total ?? 0}
-              note="вердиктов" />
-            <Tile label="Отчёты" value={ov.reports}
-              note="полная оценка" />
-            <Tile label="Повторы вакансий" value={ov.ghost_clusters}
-              note="репосты ≤90 дней" />
-            <Tile label="Напоминания" value={ov.followups_due}
-              note="пора отправить" />
-          </div>
           <div className="grid-2">
             <FunnelCard f={ov.funnel} />
             <SourcesCard s={data['/api/sources']} />
+            <ChatsCard chats={chats} />
             <ScoresCard s={data['/api/scores']} />
             <TimelineCard s={data['/api/scans']} />
           </div>
+          {/* громоздкие списки — свёрнуты: главное сверху (директива
+              01.12 «лишняя информация не первой»), детали по клику */}
+          <details className="fold">
+            <summary>Повторы вакансий</summary>
           <TableCard title="Повторы вакансий" sub="кластеры одинаковых
             вакансий одного работодателя" head={['Комп', 'Появлений',
             'Хостов', 'Спан']}
@@ -399,6 +555,9 @@ function Monitor() {
                 <td>{c.span_days} дн</td></tr>
             ))}
             empty="повторов нет — детектор чист" />
+          </details>
+          <details className="fold">
+            <summary>Напоминания</summary>
           <TableCard title="Напоминания" sub="за кем пора закрепиться"
             head={['#', 'Срок', 'Строка']}
             rows={(data['/api/followups']?.due ?? []).map((f) => (
@@ -406,6 +565,9 @@ function Monitor() {
                 <td>{f.raw}</td></tr>
             ))}
             empty="просроченных напоминаний нет" />
+          </details>
+          <details className="fold">
+            <summary>События трекера</summary>
           <TableCard title="События трекера" sub="журнал событий (последние)"
             head={['#', 'Дата', 'Из', 'В']}
             rows={(data['/api/events']?.events ?? []).map((e, i) => (
@@ -413,13 +575,19 @@ function Monitor() {
                 <td>{statusRu(e.from)}</td><td>{statusRu(e.to)}</td></tr>
             ))}
             empty="событий нет — конвейер выключен (стройка)" />
+          </details>
+          <details className="fold" open>
+            <summary>Ждут тебя: капчи —
+              {' '}{data['/api/captcha-queue']?.queue?.length ?? 0}</summary>
+            <WaitPanel queue={data['/api/captcha-queue']?.queue} />
+          </details>
         </>
       )}
       <footer className="f">
         данные: scan-history.tsv · pipeline.md · reports/*.md ·
         status-log.tsv · follow-ups.md — через core/dashboard_api.py
       </footer>
-    </div>
+    </>
   )
 }
 
@@ -428,16 +596,19 @@ export default function App() {
   // #/job/:key — полноэкранный слой над списком (список под ним живёт,
   // фильтры и скролл не теряются при возврате)
   const jobM = route.match(/^#\/job\/([^/]+)/)
-  if (jobM) {
-    return (
-      <>
-        <JobsPage />
-        <JobDetail jobKey={decodeURIComponent(jobM[1])} />
-      </>
-    )
-  }
-  if (route.startsWith('#/jobs')) return <JobsPage />
-  if (route.startsWith('#/profile')) return <ProfilePage />
-  if (route.startsWith('#/arch')) return <ArchitectureMap />
-  return <Monitor />
+  const page = (() => {
+    if (jobM) {
+      return (
+        <>
+          <JobsPage />
+          <JobDetail jobKey={decodeURIComponent(jobM[1])} />
+        </>
+      )
+    }
+    if (route.startsWith('#/jobs')) return <JobsPage />
+    if (route.startsWith('#/profile')) return <ProfilePage />
+    if (route.startsWith('#/arch')) return <ArchitectureMap />
+    return <Monitor />
+  })()
+  return <Shell route={route}>{page}</Shell>
 }

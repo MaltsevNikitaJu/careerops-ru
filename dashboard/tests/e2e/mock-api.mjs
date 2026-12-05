@@ -143,10 +143,18 @@ function jobsList(sp) {
   if (portal) rows = rows.filter((r) => r.portal === portal)
   const status = sp.get('status') || ''
   if (status) {
-    const codes = STATUS_GROUPS[status]
-    rows = codes
+    // список через запятую (view «Отклики») — объединение групп,
+    // зеркало core/dashboard_api.jobs_query
+    const codes = []
+    for (const part of status.split(',')) {
+      const p = part.trim()
+      if (!p) continue
+      if (STATUS_GROUPS[p]) codes.push(...STATUS_GROUPS[p])
+      else codes.push(p)
+    }
+    rows = codes.length
       ? rows.filter((r) => codes.includes(r.status))
-      : rows.filter((r) => r.status === status)
+      : rows
   }
   const smRaw = (sp.get('score_min') || '').trim()
   if (smRaw) {
@@ -202,6 +210,9 @@ const BY_DAY = [
 ]
 const ROUTES = {
   '/api/jobs': (sp) => jobsList(sp),
+  '/api/conveyor-state': () => ({ running: false, note: 'мок: демон не запускался' }),
+  '/api/chats': () => ({ negotiations: [], chats: [] }),
+  '/api/stream': null,  // SSE: специальный ответ ниже
   '/api/status-groups': () => ({ groups: STATUS_GROUPS }),
   '/api/overview': () => ({
     funnel: { evaluated: 4, applied: 2, responded: 1, interview: 1, offer: 0 },
@@ -315,6 +326,13 @@ const server = http.createServer((req, res) => {
     } else {
       send(res, 405, { error: `метод ${req.method} не поддерживается` })
     }
+    return
+  }
+  if (path === '/api/stream') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache' })
+    res.write(': mock-stream\n\n')
+    res.end()
     return
   }
   if (req.method === 'POST') {

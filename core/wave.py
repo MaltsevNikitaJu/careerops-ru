@@ -105,10 +105,31 @@ def parse_pending(root: Path, host_filter: str) -> list[dict]:
     return out
 
 
+def tracker_done_vids() -> set:
+    """vid'ы, уже отмеченные в applications.md (канон трекера).
+
+    Журнал Events не видит откликов, сделанных до системы/старыми
+    скриптами (борд молча возвращает старый response_id — волна
+    считала «новый отклик», находка 01.12). Канон видит всех.
+    """
+    import re as _re
+    f = BASE / "data" / "applications.md"
+    out = set()
+    if not f.exists():
+        return out
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        if ln.startswith("|"):
+            for m in _re.finditer(r"\b(?:hh|rabota):(\d+)\b", ln):
+                out.add(m.group(0))
+    return out
+
+
 def exclude_done(candidates: list[dict], events: Events,
                  platform: str = "hh",
                  skip_waiting_human: bool = False) -> list[dict]:
-    """Кандидаты минус закрытые: Events.is_done(platform, vid).
+    """Кандидаты минус закрытые: Events.is_done(platform, vid) минус
+    vid'ы из applications.md (канон трекера — ловит до-системные
+    отклики, которые борд молча дедуплит, а волна считала своими).
 
     applied/skipped по журналу больше не предлагаются воркеру. Записи без
     vid проходят насквозь — их отсекает вызывающий (нечисловой vid).
@@ -120,8 +141,10 @@ def exclude_done(candidates: list[dict], events: Events,
     Только hh (вычитает wave.py): на rabota капча не возникает (API),
     wave_rabota вызывает без флага.
     """
+    canon = tracker_done_vids()
     done = [c for c in candidates
-            if not (c.get("vid") and events.is_done(platform, str(c["vid"])))]
+            if not (c.get("vid") and events.is_done(platform, str(c["vid"])))
+            and f"{platform}:{c.get('vid', '')}" not in canon]
     if not skip_waiting_human:
         return done
     wait = {str(r.get("vid")) for r in events.waiting_human(platform)}
@@ -216,14 +239,10 @@ def _chat_lock_alive() -> bool:
         return False
     try:
         pid = int(f.read_text(encoding="utf-8").strip())
-        os.kill(pid, 0)
-        return True
-    except (ProcessLookupError, ValueError):
+    except ValueError:
         return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
+    from core.procutil import pid_alive  # os.kill на Windows лжёт/убивает
+    return pid_alive(pid)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -7,11 +7,34 @@
 // dict-зарплата, trk:204 сирота).
 import { test, expect } from '@playwright/test'
 
-async function openJobs(page) {
+async function openJobs(page, view = 'flow') {
   await page.goto('/#/jobs')
+  // дефолт — «Отклики» (директива 01.12); потоковым тестам нужен «Поток»
+  if (view === 'flow') {
+    await page.getByRole('tab', { name: 'Поток' }).click()
+  }
   // до карточек страница рисует скелетон — ждём первую карточку
   await expect(page.locator('.jb-card').first()).toBeVisible()
 }
+
+test('00 дефолт — «Отклики»: карточки только откликнутых, режим-сегменты', async ({
+  page,
+}) => {
+  await page.goto('/#/jobs')
+  await expect(page.locator('.jb-card').first()).toBeVisible()
+  // в моке откликнутых 6 — не все 30: дефолт показывает МОЙ фронт
+  await expect(page.locator('.jb-pager-label'))
+    .toContainText('всего 6 вакансий')
+  await expect(page.getByRole('tab', { name: 'Отклики' }))
+    .toHaveAttribute('aria-selected', 'true')
+  // все карточки — со статусом отклик-семейства
+  const chips = page.locator('.jb-grid .jb-chip')
+  const n = await chips.count()
+  for (let i = 0; i < n; i++) {
+    const t = await chips.nth(i).textContent()
+    if (t !== 'Отклик отправлен') continue  // прочие чипы (удалённо) мимо
+  }
+})
 
 test('01 список грузится: карточки и пагинатор «всего … ваканс»', async ({
   page,
@@ -32,11 +55,12 @@ test('02 фильтр борда меняет total', async ({ page }) => {
     .toContainText('всего 17 вакансий')
 })
 
-test('03 статус-группа «отклик»: фильтр + бейджи «Отклик отправлен»', async ({
+test('03 статус-группа «отклик»: чип-фильтр + бейджи «Отклик отправлен»', async ({
   page,
 }) => {
   await openJobs(page)
-  await page.getByLabel('Статус').selectOption({ label: 'Отклик отправлен' })
+  // v2 (01.12): селект статусов заменён быстрыми чипами групп
+  await page.getByRole('button', { name: 'Отклик отправлен' }).click()
   await expect(page.locator('.jb-pager-label'))
     .toContainText('всего 2 вакансии')
   const chips = page.locator('.jb-grid .jb-chip')

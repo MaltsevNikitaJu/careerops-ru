@@ -65,16 +65,39 @@ _VID_MARKER_RE = re.compile(r"\brabota:([0-9A-Za-zА-Яа-яЁё_-]+)")
 
 def admit(cands: list[dict], cfg: dict) -> list[dict]:
     """Критерий допуска: позитивный фильтр rabota_good_re по титулу,
-    минус scam-маски scam_title_re (обе группы — из engine.yml, re.I).
+    минус scam-маски scam_title_re (обе группы — из engine.yml, re.I)
+    ПЛЮС скор-гейт (01.12): скор из триаж-лога ≥ порога отклика
+    (lib/score_action, настраивается в профиле). Без скора — ждём
+    оценки: неоцененное не откликаем (boa-wide сетка «чат/поддержка»
+    тащила мимо-профильных: «Тестировщик сайтов», «Менеджер
+    цифровой поддержки»).
 
     Пустой набор масок не режет (ключ guarded валидацией engine.yml) —
     «не настроено» ≠ «ничего не подходит». title без единого матча
     good_re не допускается.
     """
+    from lib.score_action import _thresholds
+    th = _thresholds()["apply"]
     good = "|".join(cfg.get("rabota_good_re") or [])
     scam = "|".join(cfg.get("scam_title_re") or [])
     good_re = re.compile(good, re.I) if good else None
     scam_re = re.compile(scam, re.I) if scam else None
+    from core.gate_runner import find_score
+    from lib.rank_gate import applied_company_ranks, norm_company, rank_of
+    import hashlib
+    import sqlite3
+    # ранг-карта откликнутых компаний (одна на волну — индекс read-only)
+    try:
+        _ranks = applied_company_ranks()
+    except Exception:
+        _ranks = {}
+    con = None
+    if _ranks:
+        try:
+            idx = (Path(__file__).parent.parent / "data" / "index.db")
+            con = sqlite3.connect(f"file:{idx.as_posix()}?mode=ro", uri=True)
+        except sqlite3.Error:
+            con = None
     out = []
     for c in cands:
         title = str(c.get("title") or "")
@@ -82,7 +105,31 @@ def admit(cands: list[dict], cfg: dict) -> list[dict]:
             continue
         if scam_re and scam_re.search(title):
             continue
+        vid = str(c.get("vid") or "")
+        if vid:
+            score, _src = find_score(vid)
+            if score < th:
+                continue  # неоцененное/ниже порога — не откликаем
+        # ранг-гвард: компания кандидата — из индекса по URL (ключ sha1)
+        if con is not None and _ranks and c.get("url"):
+            try:
+                key = hashlib.sha1(str(c["url"]).encode("utf-8")) \
+                    .hexdigest()[:16]
+                row = con.execute(
+                    "SELECT company FROM jobs WHERE job_key = ?",
+                    (key,)).fetchone()
+                nc = norm_company(row[0]) if row and row[0] else ""
+                want = rank_of(title)
+                if nc and want and (nc in _ranks
+                                    and want not in _ranks[nc]):
+                    print(f"· ранг-гвард: {title[:40]} — в «{row[0].strip()}»"
+                          f" уже есть отклик другого ранга, скип")
+                    continue
+            except sqlite3.Error:
+                pass
         out.append(c)
+    if con is not None:
+        con.close()
     return out
 
 
