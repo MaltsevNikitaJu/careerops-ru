@@ -124,6 +124,35 @@ def tracker_done_vids() -> set:
     return out
 
 
+def score_map() -> dict:
+    """vid → скор из триаж-лога (канон; пишет auto_triage, включая
+    фолбэк по титулу). Читается один раз на волну."""
+    out = {}
+    f = BASE / "data" / "triage-log.tsv"
+    if not f.exists():
+        return out
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        vm = _VAC_URL_RE.search(ln)
+        sm = re.search(r"\| (\d\.\d)/5 \|", ln)
+        if vm and sm:
+            out[vm.group(1)] = float(sm.group(1))
+    return out
+
+
+_VAC_URL_RE = re.compile(r"/vacancy/([0-9A-Za-zА-Яа-яЁё_-]+)")
+
+
+def by_score_best_first(candidates: list[dict]) -> list[dict]:
+    """Сортировка «лучшие первыми» (сравнение со старым движком 05.12:
+    его пул шёл топ-скорными, наш хватал первые попавшиеся Pending —
+    все без скора, гейт резал; боевой лог: «4 из 4 — скор none → skip»).
+    Без скора — в хвост: слот не занимает, пока есть оценённые."""
+    sm = score_map()
+    return sorted(candidates,
+                  key=lambda c: sm.get(str(c.get("vid") or ""), -1.0),
+                  reverse=True)
+
+
 def exclude_done(candidates: list[dict], events: Events,
                  platform: str = "hh",
                  skip_waiting_human: bool = False) -> list[dict]:
@@ -293,7 +322,8 @@ def main(argv: list[str] | None = None) -> int:
             # заметка ревью волны 3: нечисловой vid валит int(vid)%3 в
             # hh_worker — пропускаем с логом, волну не роняем
             print(f"· skip {c.get('url', '?')}: нечисловой vid")
-    todo = exclude_done(num, ev, skip_waiting_human=True)[:limit]
+    todo = by_score_best_first(
+        exclude_done(num, ev, skip_waiting_human=True))[:limit]
     print(f"волна hh {'DRY' if a.dry else 'БОЙ'}: Pending hh {len(cands)}, "
           f"к откату {len(todo)} (лимит {limit})")
     if not todo:
