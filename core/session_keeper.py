@@ -73,34 +73,85 @@ def check_hh(pg) -> bool:
         return False  # зонд упал — считаем мёртвой (безопаснее)
 
 
+def _fill_login_step(pg) -> bool:
+    """Заполнить поле email/телефона, каким бы ни был его селектор
+    (data-qa живёт своей жизнью между редизайнами hh)."""
+    for sel in ('input[data-qa="account-signup-email"]',
+                'input[name="login"]',
+                'input[placeholder*="Email"]',
+                'input[placeholder*="email"]',
+                'input[placeholder*="телефон"]'):
+        loc = pg.locator(sel)
+        if loc.count() and loc.first.is_visible():
+            return True
+    return False
+
+
 def login_hh(pg, login: str, password: str) -> str:
-    """Вход по кредам → 'ok' | 'captcha' | 'bad_creds' | 'no_form'."""
+    """Вход по кредам → 'ok' | 'captcha' | 'bad_creds' | 'no_form'.
+
+    Редизайн hh 12.25: перед формой — экран выбора типа аккаунта
+    («Я ищу работу» / «Я ищу сотрудников») с кнопкой «Войти».
+    """
     pg.goto("https://hh.ru/account/login",
             wait_until="domcontentloaded", timeout=30000)
     pg.wait_for_timeout(2500)
-    email = pg.locator('input[data-qa="account-signup-email"], '
-                       'input[name="login"]')
-    if not email.count():
+
+    # шаг 0: экран типа аккаунта → карточка «Я ищу работу» + «Войти»
+    # (клик по КАРТОЧКЕ — radio-input спрятан, его клик тихо никуда
+    # не ведёт; боевой скрин 05.12 это поймал)
+    if pg.locator('input[name="account-type"]').count():
+        try:
+            pg.get_by_text("Я ищу работу", exact=False).first.click(
+                timeout=4000)
+            pg.wait_for_timeout(800)
+        except Exception as e:
+            print(f"тип-карточка: клик не прошёл ({str(e)[:60]})")
+        try:
+            pg.locator('button[data-qa="submit-button"]').first.click(
+                timeout=4000)
+        except Exception as e:
+            print(f"«Войти» на тип-экране: ({str(e)[:60]})")
+        # форма может приехать навигацией — поллим до 12 с
+        try:
+            pg.wait_for_selector(
+                'input[name="login"], input[data-qa="account-signup'
+                '-email"], input[placeholder*="mail"], '
+                'input[placeholder*="телефон"]', timeout=12000)
+        except Exception:
+            pass
+
+    if not _fill_login_step(pg):
         return "no_form"
-    email.first.fill(login)
+    for sel in ('input[data-qa="account-signup-email"]',
+                'input[name="login"]',
+                'input[placeholder*="Email"]',
+                'input[placeholder*="email"]',
+                'input[placeholder*="телефон"]'):
+        loc = pg.locator(sel)
+        if loc.count() and loc.first.is_visible():
+            loc.first.fill(login)
+            break
     pg.wait_for_timeout(400)
+
+    def _submit():
+        pg.locator('button[data-qa="account-signup-submit"], '
+                   'button[data-qa="submit-button"], '
+                   'button[type="submit"]').first.click()
+        pg.wait_for_timeout(4000)
+
     pwd = pg.locator('input[data-qa="account-signup-password"], '
                      'input[type="password"]')
-    if pwd.count():                      # одношаговая форма
+    if pwd.count() and pwd.first.is_visible():
         pwd.first.fill(password)
-    submit = pg.locator('button[data-qa="account-signup-submit"], '
-                        'button[type="submit"]').first
-    submit.click()
-    pg.wait_for_timeout(4000)
-    if pwd.count() == 0:                 # двухшаговая: пароль вторым шагом
-        pwd = pg.locator('input[data-qa="account-signup-password"], '
-                         'input[type="password"]')
-        if pwd.count():
-            pwd.first.fill(password)
-            pg.locator('button[data-qa="account-signup-submit"], '
-                       'button[type="submit"]').first.click()
-            pg.wait_for_timeout(4000)
-    # капча на входе?
+    _submit()
+    # двухшаговая: поле пароля появилось после email-шага
+    pwd = pg.locator('input[data-qa="account-signup-password"], '
+                     'input[type="password"]')
+    if pwd.count() and pwd.first.is_visible():
+        pwd.first.fill(password)
+        _submit()
+
     if pg.locator('iframe[src*="captcha"], img[src*="captcha"], '
                   '[class*="captcha"]').count():
         return "captcha"
