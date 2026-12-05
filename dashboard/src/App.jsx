@@ -460,6 +460,54 @@ function ConveyorStatus({ st, refresh }) {
   )
 }
 
+// Черновики ответов работодателям (lib/chat_reply: интент → шаблон из
+// personal-конфига). Система готовит — человек отправляет: кнопка
+// «Скопировать» → вставка в чатик hh. Авто-отправка за тумблером.
+const INTENT_RU = {
+  invite: 'приглашение', question: 'вопрос', offer: 'оффер',
+  rejection: 'отказ',
+}
+function DraftsCard({ drafts }) {
+  const [copied, setCopied] = React.useState(null)
+  const items = drafts?.drafts ?? []
+  if (!items.length) return null
+  const copy = async (d) => {
+    try {
+      await navigator.clipboard.writeText(d)
+      setCopied(d)
+      setTimeout(() => setCopied(null), 1500)
+    } catch { /* нет буфера (http) — выделяем нечего, тихо */ }
+  }
+  return (
+    <div className="card">
+      <h2>Черновики ответов</h2>
+      <p className="sub">последнее сообщение работодателя → готовый
+        ответ из твоих шаблонов; скопируй и вставь в чатик hh</p>
+      <ul className="dr-list">
+        {items.slice(0, 6).map((d, i) => (
+          <li key={i}>
+            <div className="dr-head">
+              <b>{d.company}</b>
+              <span className="jb-chip tone-info">
+                {INTENT_RU[d.intent] ?? d.intent}
+              </span>
+              <span className="dr-date">{d.date}</span>
+            </div>
+            <p className="dr-msg">«{d.message}»</p>
+            <div className="dr-actions">
+              <span className="dr-text">{d.draft}</span>
+              <button type="button" className="theme-btn dr-copy"
+                onClick={() => copy(d.draft)}>
+                {copied === d.draft ? 'Скопировано ✓' : 'Скопировать'}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 // Переговоры hh (из data/reply-candidates.json, собирает демон):
 // статусы работодателей по откликам — «собеседование/отказ/просмотрен».
 const NEG_RU = {
@@ -514,6 +562,8 @@ function Monitor() {
     ['conveyor-state.json'])
   const [chats] = usePoll('/api/chats', 60000,
     ['reply-candidates.json', 'events.jsonl'])
+  const [drafts] = usePoll('/api/reply-drafts', 60000,
+    ['reply-candidates.json'])
   useDocTitle('Монитор · careerops-ru')
   const ov = data['/api/overview']
   const has = Boolean(ov)
@@ -538,6 +588,7 @@ function Monitor() {
             <FunnelCard f={ov.funnel} />
             <SourcesCard s={data['/api/sources']} />
             <ChatsCard chats={chats} />
+            <DraftsCard drafts={drafts} />
             <ScoresCard s={data['/api/scores']} />
             <TimelineCard s={data['/api/scans']} />
           </div>
