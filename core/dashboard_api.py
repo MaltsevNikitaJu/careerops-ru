@@ -475,13 +475,20 @@ def jobs_list(q: dict, db_path: Path | None = None,
         params.append(portal)
     status = _one(q, "status")
     if status:
-        codes = STATUS_GROUPS.get(status)
-        if codes:  # имя группы → параметризованный IN (?, ?, ...)
+        # список через запятую (view «Отклики»: отклик,ответ,ждёт) —
+        # объединение групп; одиночное имя/код — прежнее поведение
+        codes: list = []
+        for part in status.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if part in STATUS_GROUPS:
+                codes.extend(STATUS_GROUPS[part])
+            else:
+                codes.append(part)  # точный код
+        if codes:
             where.append(f"status IN ({','.join('?' * len(codes))})")
             params.extend(codes)
-        else:      # точный код — прежнее поведение (неизвестное → пусто)
-            where.append("status = ?")
-            params.append(status)
     score_min = _one(q, "score_min")
     if score_min:
         try:
@@ -764,6 +771,34 @@ def captcha_queue(events_path: Path | None = None) -> list:
             for r in Events(p).waiting_human("hh")]
 
 
+def today_counts(base: Path | None = None) -> dict:
+    """«Сегодня» для полосы монитора: боевые отклики за сегодня (из
+    events.jsonl) и новые вакансии за сегодня (индекс first_seen)."""
+    import time as _t
+    root = BASE if base is None else Path(base)
+    today = _t.strftime("%Y-%m-%d")
+    applied = 0
+    ev = root / "data" / "events.jsonl"
+    if ev.exists():
+        for line in ev.read_text(encoding="utf-8").splitlines():
+            if f'"ts": "{today}' in line and '"event": "applied"' in line:
+                applied += 1
+    new_jobs = 0
+    try:
+        con = sqlite3.connect(
+            f"file:{(root / 'data' / 'index.db').as_posix()}?mode=ro",
+            uri=True)
+        try:
+            new_jobs = con.execute(
+                "SELECT COUNT(*) FROM jobs WHERE first_seen LIKE ?",
+                (today + "%",)).fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        pass
+    return {"applied": applied, "new_jobs": new_jobs}
+
+
 def conveyor_state() -> dict:
     """Статус демона автоконвейера (core/conveyor_loop.py): data/
     conveyor-state.json + проверка живости pid. Демона не было — честный
@@ -883,6 +918,7 @@ def build_routes() -> dict:
             "reports": len(report_summaries()),
             "followups_due": len(tracker.due_followups()),
             "ghost_clusters": len(find_clusters()["clusters"]),
+            "today": today_counts(),
         },
         "/api/sources": lambda q: scan_stats(),
         "/api/scans": lambda q: {"by_day": scan_stats()["by_day"]},
@@ -900,6 +936,50 @@ def build_routes() -> dict:
 class Handler(BaseHTTPRequestHandler):
     routes = build_routes()
 
+    def _stream_events(self):
+        """GET /api/stream — Server-Sent Events: живые обновления без
+        поллинга фронта (директива «через сокет» — SSE: однонаправленный
+        стрим поверх того же stdlib-сервера, WebSocket тут не нужен).
+        Сервер сам дозорит файлы (state демона, журнал событий, индекс,
+        переговоры) каждые 2 с; изменение → событие «refresh» с полосой
+        «сегодня». Клиент ушёл (BrokenPipe) или 10 мин — коннект закрыт,
+        EventSource переподключится сам."""
+        import time as _t
+        self.send_response(200)
+        self.send_header("Content-Type",
+                         "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        watch = [BASE / "data" / n for n in
+                 ("conveyor-state.json", "events.jsonl",
+                  "reply-candidates.json", "index.db")]
+        fp = None
+        loops = 0
+        try:
+            self.wfile.write(b": ops-stream\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+        while loops < 300:  # ~10 мин, потом клиент сам переподключится
+            try:
+                sig = "|".join(
+                    f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}"
+                    for p in watch if p.exists())
+                if sig != fp:
+                    fp = sig
+                    payload = json.dumps(
+                        {"type": "refresh", "today": today_counts()},
+                        ensure_ascii=False)
+                    self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                elif loops % 10 == 0:  # keepalive ~20 с
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                _t.sleep(2)
+                loops += 1
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return  # клиент закрыл вкладку — тихо освобождаем тред
+
     def do_GET(self):
         u = urlsplit(self.path)
         path = u.path.rstrip("/") or "/"
@@ -908,6 +988,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self._host_ok():  # DNS-rebinding: режем до любых роутов
                 self._send(403, {"error": "Host не 127.0.0.1/localhost —"
                                          " запрос отклонён"})
+                return
+            if path == "/api/stream":
+                self._stream_events()
                 return
             fn = self.routes.get(path)
             if fn:

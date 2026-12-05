@@ -65,16 +65,24 @@ _VID_MARKER_RE = re.compile(r"\brabota:([0-9A-Za-zА-Яа-яЁё_-]+)")
 
 def admit(cands: list[dict], cfg: dict) -> list[dict]:
     """Критерий допуска: позитивный фильтр rabota_good_re по титулу,
-    минус scam-маски scam_title_re (обе группы — из engine.yml, re.I).
+    минус scam-маски scam_title_re (обе группы — из engine.yml, re.I)
+    ПЛЮС скор-гейт (01.12): скор из триаж-лога ≥ порога отклика
+    (lib/score_action, настраивается в профиле). Без скора — ждём
+    оценки: неоцененное не откликаем (boa-wide сетка «чат/поддержка»
+    тащила мимо-профильных: «Тестировщик сайтов», «Менеджер
+    цифровой поддержки»).
 
     Пустой набор масок не режет (ключ guarded валидацией engine.yml) —
     «не настроено» ≠ «ничего не подходит». title без единого матча
     good_re не допускается.
     """
+    from lib.score_action import _thresholds
+    th = _thresholds()["apply"]
     good = "|".join(cfg.get("rabota_good_re") or [])
     scam = "|".join(cfg.get("scam_title_re") or [])
     good_re = re.compile(good, re.I) if good else None
     scam_re = re.compile(scam, re.I) if scam else None
+    from core.gate_runner import find_score
     out = []
     for c in cands:
         title = str(c.get("title") or "")
@@ -82,6 +90,11 @@ def admit(cands: list[dict], cfg: dict) -> list[dict]:
             continue
         if scam_re and scam_re.search(title):
             continue
+        vid = str(c.get("vid") or "")
+        if vid:
+            score, _src = find_score(vid)
+            if score < th:
+                continue  # неоцененное/ниже порога — не откликаем
         out.append(c)
     return out
 

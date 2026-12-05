@@ -1,6 +1,9 @@
 // Shell.jsx — общая оболочка всех страниц: липкая шапка-диспетчер
 // (вордмарк · навигация · тема). Единственное место, где живёт тема:
 // до v2 каждая страница таскала свой useState+useEffect с тем же кодом.
+// Плюс живой канал: один EventSource на /api/stream — файлы конвейера
+// меняются (новый отклик, шаг демона, пересборка индекса) → тик растёт,
+// подписчики (usePoll, витрина) перечитывают данные сразу.
 import React from 'react'
 
 const NAV = [
@@ -9,6 +12,8 @@ const NAV = [
   ['#/profile', 'Профиль'],
   ['#/arch', 'Карта'],
 ]
+
+export const LiveTick = React.createContext(0)
 
 function useTheme() {
   const [theme, setTheme] = React.useState(() =>
@@ -25,6 +30,15 @@ function useTheme() {
 
 export default function Shell({ route, children }) {
   const [theme, setTheme] = useTheme()
+  const [tick, setTick] = React.useState(0)
+  React.useEffect(() => {
+    const es = new EventSource('/api/stream')
+    es.onmessage = (e) => {
+      try { if (JSON.parse(e.data).type === 'refresh') setTick((t) => t + 1) }
+      catch { /* мусорный кадр — игнор */ }
+    }
+    return () => es.close()
+  }, [])
   const isCurrent = (href) => (href === '#/'
     ? !/^#\/(jobs|profile|arch|job)/.test(route)
     : route.startsWith(href))
@@ -48,7 +62,9 @@ export default function Shell({ route, children }) {
           </button>
         </div>
       </header>
-      <main className="shell-main">{children}</main>
+      <LiveTick.Provider value={tick}>
+        <main className="shell-main">{children}</main>
+      </LiveTick.Provider>
     </div>
   )
 }

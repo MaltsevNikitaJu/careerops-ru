@@ -8,14 +8,17 @@ import ArchitectureMap from './architecture/ArchitectureMap.jsx'
 import JobsPage from './jobs/JobsPage.jsx'
 import JobDetail from './jobs/JobDetail.jsx'
 import ProfilePage from './profile/ProfilePage.jsx'
-import Shell from './Shell.jsx'
+import Shell, { LiveTick } from './Shell.jsx'
 import { statusRu, decisionRu, useDocTitle } from './jobs/lang.js'
 
 // Живой опрос с грейсфул-фолбеком: роута может не быть (старый API/мок) —
 // отсутствие не должно ронять страницу. Возвращает [data, refresh].
+// Плюс подписка на живой канал (LiveTick из Shell): конвейер что-то
+// сделал → перечитываем сразу, не ждём таймера.
 function usePoll(path, ms) {
   const [d, setD] = React.useState(null)
   const alive = React.useRef(true)
+  const live = React.useContext(LiveTick)
   const tick = React.useCallback(() => get(path)
     .then((r) => alive.current && setD(r))
     .catch(() => alive.current && setD(undefined)), [path])
@@ -25,6 +28,7 @@ function usePoll(path, ms) {
     const t = setInterval(tick, ms)
     return () => { alive.current = false; clearInterval(t) }
   }, [tick, ms])
+  React.useEffect(() => { if (live > 0) tick() }, [live])
   return [d, tick]
 }
 
@@ -365,6 +369,32 @@ function WaitPanel({ queue }) {
   )
 }
 
+// Полоса «Сегодня» — результат дня одним взглядом (директива «я хочу
+// видеть результат»): отклики за сегодня, новые вакансии, ждут капч,
+// собеседования. Живёт на LiveTick: новый отклик — цифра мигает без
+// перезагрузки.
+function TodayStrip({ today, queue, chats }) {
+  if (!today) return null
+  const negs = chats?.negotiations ?? []
+  const interviews = negs.filter((n) => n.status === 'interview').length
+  const cells = [
+    ['откликов сегодня', today.applied ?? 0, 'ok'],
+    ['новых вакансий', today.new_jobs ?? 0, ''],
+    ['ждут капч', queue?.queue?.length ?? 0,
+      (queue?.queue?.length ?? 0) > 0 ? 'warn' : ''],
+    ['собеседований', interviews, interviews > 0 ? 'ok' : ''],
+  ]
+  return (
+    <div className="today-strip" role="status">
+      {cells.map(([label, v, tone]) => (
+        <span key={label} className={`ts-cell${tone ? ` ts-${tone}` : ''}`}>
+          <b>{v}</b> {label}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 // Живой статус демона автоконвейера: «работает» с пульсом и числами
 // вместо ручного баннера «режим стройки» (тот врал — демон не был
 // подключён вовсе). Ожидание становится информативным: видно, какой
@@ -465,9 +495,10 @@ function ChatsCard({ chats }) {
 }
 
 function Monitor() {
+  const live = React.useContext(LiveTick)
   const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
     '/api/scores', '/api/ghosts', '/api/followups', '/api/events',
-    '/api/captcha-queue'])
+    '/api/captcha-queue'], live)
   const [conv, refreshConv] = usePoll('/api/conveyor-state', 15000)
   const [chats] = usePoll('/api/chats', 60000)
   useDocTitle('Монитор · careerops-ru')
@@ -486,9 +517,10 @@ function Monitor() {
       {has && (
         <>
           <ConveyorStatus st={conv} refresh={refreshConv} />
+          <TodayStrip today={ov.today} queue={data['/api/captcha-queue']}
+            chats={chats} />
           <Conveyor ov={ov} />
           <ActionPanel />
-          <WaitPanel queue={data['/api/captcha-queue']?.queue} />
           <div className="grid-2">
             <FunnelCard f={ov.funnel} />
             <SourcesCard s={data['/api/sources']} />
@@ -496,6 +528,10 @@ function Monitor() {
             <ScoresCard s={data['/api/scores']} />
             <TimelineCard s={data['/api/scans']} />
           </div>
+          {/* громоздкие списки — свёрнуты: главное сверху (директива
+              01.12 «лишняя информация не первой»), детали по клику */}
+          <details className="fold">
+            <summary>Повторы вакансий</summary>
           <TableCard title="Повторы вакансий" sub="кластеры одинаковых
             вакансий одного работодателя" head={['Комп', 'Появлений',
             'Хостов', 'Спан']}
@@ -509,6 +545,9 @@ function Monitor() {
                 <td>{c.span_days} дн</td></tr>
             ))}
             empty="повторов нет — детектор чист" />
+          </details>
+          <details className="fold">
+            <summary>Напоминания</summary>
           <TableCard title="Напоминания" sub="за кем пора закрепиться"
             head={['#', 'Срок', 'Строка']}
             rows={(data['/api/followups']?.due ?? []).map((f) => (
@@ -516,6 +555,9 @@ function Monitor() {
                 <td>{f.raw}</td></tr>
             ))}
             empty="просроченных напоминаний нет" />
+          </details>
+          <details className="fold">
+            <summary>События трекера</summary>
           <TableCard title="События трекера" sub="журнал событий (последние)"
             head={['#', 'Дата', 'Из', 'В']}
             rows={(data['/api/events']?.events ?? []).map((e, i) => (
@@ -523,6 +565,12 @@ function Monitor() {
                 <td>{statusRu(e.from)}</td><td>{statusRu(e.to)}</td></tr>
             ))}
             empty="событий нет — конвейер выключен (стройка)" />
+          </details>
+          <details className="fold" open>
+            <summary>Ждут тебя: капчи —
+              {' '}{data['/api/captcha-queue']?.queue?.length ?? 0}</summary>
+            <WaitPanel queue={data['/api/captcha-queue']?.queue} />
+          </details>
         </>
       )}
       <footer className="f">

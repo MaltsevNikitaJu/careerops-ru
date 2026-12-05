@@ -4,6 +4,7 @@
 // о состоянии заявки; monospace — для дат/бордов/скоров/ключей.
 import React from 'react'
 import { get } from '../api.js'
+import { LiveTick } from '../Shell.jsx'
 import {
   STATUS_TONE, STATUS_GROUPS, APPLY_STATUS, statusRu, jobsRu, formatSalary,
   gradeOf, isRemote, relDateRu, useDocTitle,
@@ -108,6 +109,10 @@ function Pager({ page, pages, total, loading, setPage }) {
 }
 
 export default function JobsPage() {
+  // «Отклики» — фронт моей работы (отклик/ответ/ждёт), «Поток» — все
+  // новые с чипами групп. Дефолт «Отклики» (директива 01.12: «не вижу
+  // тех откликов, которые были сделаны» — теперь их не пропустить).
+  const [view, setView] = React.useState('applied')
   const [portal, setPortal] = React.useState('')
   const [status, setStatus] = React.useState('')
   const [scoreMin, setScoreMin] = React.useState('')
@@ -124,19 +129,22 @@ export default function JobsPage() {
     const t = setTimeout(() => { setQ(qInput.trim()) }, 400)
     return () => clearTimeout(t)
   }, [qInput])
-  React.useEffect(() => { setPage(1) }, [portal, status, scoreMin, sort, q])
+  React.useEffect(() => { setPage(1) }, [portal, status, scoreMin, sort, q, view])
 
+  const effStatus = view === 'applied'
+    ? 'отклик,ответ,ждёт' : status
   const path = React.useMemo(() => {
     const p = new URLSearchParams()
     if (portal) p.set('portal', portal)
-    if (status) p.set('status', status)
+    if (effStatus) p.set('status', effStatus)
     if (scoreMin) p.set('score_min', scoreMin)
     if (q) p.set('q', q)
     p.set('sort', sort)
     p.set('page', String(page))
     return `/api/jobs?${p}`
-  }, [portal, status, scoreMin, q, sort, page])
+  }, [portal, effStatus, scoreMin, q, sort, page])
 
+  const tick = React.useContext(LiveTick)
   React.useEffect(() => {
     let live = true
     setLoading(true)
@@ -145,7 +153,7 @@ export default function JobsPage() {
       .then((d) => { if (live) { setData(d); setLoading(false) } })
       .catch((e) => { if (live) { setErr(String(e)); setLoading(false) } })
     return () => { live = false }
-  }, [path])
+  }, [path, tick])  // tick: SSE-канал сказал «данные изменились»
 
   const total = data?.total ?? 0
   const items = data?.items ?? []
@@ -161,7 +169,24 @@ export default function JobsPage() {
     <>
       <div className="page-head">
         <h1>Вакансии</h1>
-        <span className="sub">все вакансии конвейера</span>
+        <span className="sub">{view === 'applied'
+          ? 'мои отклики и их судьба' : 'все вакансии конвейера'}</span>
+      </div>
+
+      <div className="jb-views" role="tablist" aria-label="Режим витрины">
+        <button type="button"
+          className={`jb-view${view === 'applied' ? ' on' : ''}`}
+          role="tab" aria-selected={view === 'applied'}
+          onClick={() => setView('applied')}>Отклики</button>
+        <button type="button"
+          className={`jb-view${view === 'flow' ? ' on' : ''}`}
+          role="tab" aria-selected={view === 'flow'}
+          onClick={() => setView('flow')}>Поток</button>
+        <span className="jb-views-sub">
+          {view === 'applied'
+            ? 'мои заявки: отклик отправлен · есть ответ · ждут тебя'
+            : 'все вакансии конвейера по группам'}
+        </span>
       </div>
 
       <div className="jb-filters">
@@ -189,9 +214,10 @@ export default function JobsPage() {
         </select>
       </div>
 
-      {/* быстрые группы статусов — один тап вместо селекта; активная
-          группа залита, счётчик не пишем (фильтр локальный) */}
-      <div className="jb-groups" role="tablist" aria-label="Группы статусов">
+      {/* быстрые группы статусов — только в «Потоке»: в «Откликах»
+          группы и так зафиксированы режимом */}
+      {view === 'flow' && <div className="jb-groups" role="tablist"
+        aria-label="Группы статусов">
         <button type="button" className={`jb-g ${status === '' ? 'on' : ''}`}
           onClick={() => setStatus('')}>все</button>
         {STATUS_GROUPS.map((g) => (
@@ -201,7 +227,7 @@ export default function JobsPage() {
             {g.label}
           </button>
         ))}
-      </div>
+      </div>}
 
       {err && (
         <div className="jb-error"><b>API недоступен:</b> {err}<br />

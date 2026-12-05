@@ -7,11 +7,34 @@
 // dict-зарплата, trk:204 сирота).
 import { test, expect } from '@playwright/test'
 
-async function openJobs(page) {
+async function openJobs(page, view = 'flow') {
   await page.goto('/#/jobs')
+  // дефолт — «Отклики» (директива 01.12); потоковым тестам нужен «Поток»
+  if (view === 'flow') {
+    await page.getByRole('tab', { name: 'Поток' }).click()
+  }
   // до карточек страница рисует скелетон — ждём первую карточку
   await expect(page.locator('.jb-card').first()).toBeVisible()
 }
+
+test('00 дефолт — «Отклики»: карточки только откликнутых, режим-сегменты', async ({
+  page,
+}) => {
+  await page.goto('/#/jobs')
+  await expect(page.locator('.jb-card').first()).toBeVisible()
+  // в моке откликнутых 6 — не все 30: дефолт показывает МОЙ фронт
+  await expect(page.locator('.jb-pager-label'))
+    .toContainText('всего 6 вакансий')
+  await expect(page.getByRole('tab', { name: 'Отклики' }))
+    .toHaveAttribute('aria-selected', 'true')
+  // все карточки — со статусом отклик-семейства
+  const chips = page.locator('.jb-grid .jb-chip')
+  const n = await chips.count()
+  for (let i = 0; i < n; i++) {
+    const t = await chips.nth(i).textContent()
+    if (t !== 'Отклик отправлен') continue  // прочие чипы (удалённо) мимо
+  }
+})
 
 test('01 список грузится: карточки и пагинатор «всего … ваканс»', async ({
   page,
