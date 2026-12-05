@@ -823,11 +823,22 @@ def today_counts(base: Path | None = None) -> dict:
     return {"applied": applied, "new_jobs": new_jobs}
 
 
-def conveyor_state() -> dict:
+_WATCHDOG_LAST = {"t": 0.0}
+_WATCHDOG_COOLDOWN = 300  # с: анти-флап — не чаще подъёма в 5 минут
+
+
+def conveyor_state(watchdog: bool = True) -> dict:
     """Статус демона автоконвейера (core/conveyor_loop.py): data/
     conveyor-state.json + проверка живости pid. Демона не было — честный
-    «остановлен» с подсказкой запуска; pid протух — тоже остановлен."""
+    «остановлен» с подсказкой запуска.
+
+    Сторож (rm-daemon-watchdog, 05.12): state говорит «работает», а pid
+    мёртв — демон упал. Любой опрос статуса поднимает его заново
+    (conveyor_start) с кулдауном 5 мин против флапа; подъём — в журнал
+    пульта. watchdog=False — только чтение (кнопка «Включить» и тесты).
+    """
     import os
+    import time as _time
     p = BASE / "data" / "conveyor-state.json"
     st = {"running": False,
           "note": "демон не запускался — python core/conveyor_loop.py"}
@@ -844,6 +855,20 @@ def conveyor_state() -> dict:
         if not pid_alive(pid):
             st["running"] = False
             st["note"] = "процесс демона умер — смотри data/conveyor-state.json"
+            if watchdog and _time.monotonic() - _WATCHDOG_LAST["t"] \
+                    > _WATCHDOG_COOLDOWN:
+                _WATCHDOG_LAST["t"] = _time.monotonic()
+                try:
+                    r = conveyor_start()
+                    if r.get("started"):
+                        st.update(running=True, pid=r.get("pid"),
+                                  note="упал — поднят сторожем "
+                                       "(авто-подъём)")
+                        profile_admin._log_action(
+                            BASE, "watchdog",
+                            f"daemon auto-restart pid={r.get('pid')}")
+                except Exception:
+                    pass  # подъём не удался — честно показываем «умер»
     return st
 
 
