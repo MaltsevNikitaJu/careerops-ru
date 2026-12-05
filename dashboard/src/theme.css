@@ -463,3 +463,21 @@ footer.f {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ── черновики ответов ─────────────────────────────────────────────────── */
+.dr-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex;
+  flex-direction: column; gap: 10px; }
+.dr-list li { border-top: 1px solid var(--grid); padding-top: 10px; }
+.dr-list li:first-child { border-top: none; padding-top: 0; }
+.dr-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.dr-head b { font-size: 13px; }
+.dr-date { color: var(--text-muted); font: 11px var(--font-data);
+  font-variant-numeric: tabular-nums; margin-left: auto; }
+.dr-msg { color: var(--text-secondary); font-size: 12.5px; margin: 4px 0; }
+.dr-actions { display: flex; gap: 10px; align-items: flex-start;
+  flex-wrap: wrap; }
+.dr-text { flex: 1 1 300px; min-width: 0; background: var(--surface-2);
+  border-left: 2px solid var(--signal); border-radius: 0 var(--r-sm)
+  var(--r-sm) 0; padding: 8px 12px; font-size: 12.5px; line-height: 1.55;
+  color: var(--text-primary); }
+.dr-copy { flex: none; }

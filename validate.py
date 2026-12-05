@@ -2046,6 +2046,36 @@ def t_rank_gate():
 
 check("ранги/норм-компания/конфликт/подключение в гейты", t_rank_gate)
 
+print("=== 36d. Черновики ответов: интенты/шаблоны/роут ===")
+
+
+def t_chat_reply():
+    from lib import chat_reply as cr
+    assert cr.intent_of("Приглашаем на собеседование") == "invite"
+    assert cr.intent_of("Расскажите про опыт?") == "question"
+    assert cr.intent_of("мы выбрали другого кандидата") == "rejection"
+    assert cr.intent_of("Готовим оффер") == "offer"
+    assert cr.intent_of("Спасибо, посмотрим") == "other"
+    # черновики: только по делу, other молчит
+    ds = cr.drafts([
+        {"company": "А", "role": "Dev", "text": "Приглашаем на созвон",
+         "date": "1 дек"},
+        {"company": "Б", "role": "Dev", "text": "Спасибо, посмотрим",
+         "date": "1 дек"},
+    ])
+    assert len(ds) == 1 and ds[0]["intent"] == "invite"         and "удобное время" in ds[0]["draft"], ds
+    # личные ответы конфига не хардкожены в коде (только из yml)
+    src = (BASE / "lib" / "chat_reply.py").read_text(encoding="utf-8")
+    assert "phone" in src and "+7" not in src, "телефон только из конфига"
+    api_src = (BASE / "core" / "dashboard_api.py").read_text(
+        encoding="utf-8")
+    assert "/api/reply-drafts" in api_src, "нет роута черновиков"
+    return True
+
+
+check("интенты/черновики-по-делу/без-личных-литералов/роут",
+      t_chat_reply)
+
 print("=== 37. Волна rabota: wave_rabota.py — допуск/трекер/стопы/паузы ===")
 
 

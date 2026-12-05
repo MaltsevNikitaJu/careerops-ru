@@ -861,6 +861,15 @@ def conveyor_stop(base: Path | None = None) -> dict:
                                      "дочитается и демон выйдет"}
 
 
+def reply_drafts_payload(base: Path | None = None) -> list:
+    """GET /api/reply-drafts — черновики ответов работодателям
+    (lib/chat_reply: интент последнего сообщения → шаблон из
+    engine-personal). Система готовит, человек отправляет — авто-
+    отправка за отдельным тумблером (security-рулинг)."""
+    from lib.chat_reply import drafts
+    return drafts(chats_payload(base).get("chats") or [])
+
+
 def chats_payload(base: Path | None = None) -> dict:
     """GET /api/chats — переговоры и чаты hh из data/reply-candidates.json
     (собирает core/chat_adapter.py в цикле демона). Только чтение."""
@@ -932,6 +941,7 @@ def build_routes() -> dict:
         "/api/captcha-queue": lambda q: {"queue": captcha_queue()},
         "/api/conveyor-state": lambda q: conveyor_state(),
         "/api/chats": lambda q: chats_payload(),
+        "/api/reply-drafts": lambda q: {"drafts": reply_drafts_payload()},
     }
 
 
