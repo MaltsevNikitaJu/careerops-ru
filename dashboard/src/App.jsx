@@ -13,9 +13,10 @@ import { statusRu, decisionRu, useDocTitle } from './jobs/lang.js'
 
 // Живой опрос с грейсфул-фолбеком: роута может не быть (старый API/мок) —
 // отсутствие не должно ронять страницу. Возвращает [data, refresh].
-// Плюс подписка на живой канал (LiveTick из Shell): конвейер что-то
-// сделал → перечитываем сразу, не ждём таймера.
-function usePoll(path, ms) {
+// Подписка на живой канал адресная: files — какие изменения мне важны
+// (например, conveyor-state.json для статуса демона); чужие файлы
+// перечитку не запускают — страницу не дёргаем без причины.
+function usePoll(path, ms, files = null) {
   const [d, setD] = React.useState(null)
   const alive = React.useRef(true)
   const live = React.useContext(LiveTick)
@@ -28,7 +29,11 @@ function usePoll(path, ms) {
     const t = setInterval(tick, ms)
     return () => { alive.current = false; clearInterval(t) }
   }, [tick, ms])
-  React.useEffect(() => { if (live > 0) tick() }, [live])
+  const relevant = !files || (live.changed ?? []).some((f) =>
+    files.includes(f))
+  React.useEffect(() => {
+    if (live.n > 0 && relevant) tick()
+  }, [live.n])
   return [d, tick]
 }
 
@@ -496,11 +501,16 @@ function ChatsCard({ chats }) {
 
 function Monitor() {
   const live = React.useContext(LiveTick)
+  const liveN = (live.changed ?? []).some((f) =>
+    f === 'index.db' || f === 'events.jsonl'
+    || f === 'conveyor-state.json') ? live.n : 0
   const [data, err] = useApi(['/api/overview', '/api/sources', '/api/scans',
     '/api/scores', '/api/ghosts', '/api/followups', '/api/events',
-    '/api/captcha-queue'], live)
-  const [conv, refreshConv] = usePoll('/api/conveyor-state', 15000)
-  const [chats] = usePoll('/api/chats', 60000)
+    '/api/captcha-queue'], liveN)
+  const [conv, refreshConv] = usePoll('/api/conveyor-state', 15000,
+    ['conveyor-state.json'])
+  const [chats] = usePoll('/api/chats', 60000,
+    ['reply-candidates.json', 'events.jsonl'])
   useDocTitle('Монитор · careerops-ru')
   const ov = data['/api/overview']
   const has = Boolean(ov)

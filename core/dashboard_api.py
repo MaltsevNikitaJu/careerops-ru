@@ -942,10 +942,12 @@ class Handler(BaseHTTPRequestHandler):
         """GET /api/stream — Server-Sent Events: живые обновления без
         поллинга фронта (директива «через сокет» — SSE: однонаправленный
         стрим поверх того же stdlib-сервера, WebSocket тут не нужен).
-        Сервер сам дозорит файлы (state демона, журнал событий, индекс,
-        переговоры) каждые 2 с; изменение → событие «refresh» с полосой
-        «сегодня». Клиент ушёл (BrokenPipe) или 10 мин — коннект закрыт,
-        EventSource переподключится сам."""
+        Сервер дозорит файлы (state демона, журнал событий, индекс,
+        переговоры) каждые 2 с; изменение → событие «refresh» со списком
+        ИМЕННО изменившихся файлов и sig-отпечатком: фронт дедуплицирует
+        по sig (реконнект не плодит события) и перечитывает только то,
+        чей файл менялся. Клиент ушёл (BrokenPipe) или 10 мин — коннект
+        закрыт, EventSource переподключится сам."""
         import time as _t
         self.send_response(200)
         self.send_header("Content-Type",
@@ -955,7 +957,7 @@ class Handler(BaseHTTPRequestHandler):
         watch = [BASE / "data" / n for n in
                  ("conveyor-state.json", "events.jsonl",
                   "reply-candidates.json", "index.db")]
-        fp = None
+        fp: dict[str, tuple] = {}
         loops = 0
         try:
             self.wfile.write(b": ops-stream\n\n")
@@ -964,13 +966,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         while loops < 300:  # ~10 мин, потом клиент сам переподключится
             try:
-                sig = "|".join(
-                    f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}"
-                    for p in watch if p.exists())
-                if sig != fp:
-                    fp = sig
+                changed = []
+                for p in watch:
+                    if not p.exists():
+                        fp.pop(p.name, None)
+                        continue
+                    st = (p.stat().st_mtime_ns, p.stat().st_size)
+                    if fp.get(p.name) != st:
+                        fp[p.name] = st
+                        changed.append(p.name)
+                if changed:  # имя файла в событии: фронт решает, что чистить
                     payload = json.dumps(
-                        {"type": "refresh", "today": today_counts()},
+                        {"type": "refresh", "changed": changed,
+                         "sig": "|".join(f"{k}:{v}" for k, v in
+                                         sorted(fp.items()))},
                         ensure_ascii=False)
                     self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
                     self.wfile.flush()

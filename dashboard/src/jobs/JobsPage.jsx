@@ -199,16 +199,29 @@ export default function JobsPage() {
     return `/api/jobs?${p}`
   }, [portal, effStatus, scoreMin, q, effSort, page])
 
+  // живой канал: перечитка ТОЛЬКО при изменении индекса и БЕЗ
+  // скелетона — карточки остаются на экране, данные подменяются
+  // тихо (анти-паттерн «skeleton flash on refetch»); юзер-действия
+  // (фильтры/страница/поиск) меняют path → обычная загрузка
   const tick = React.useContext(LiveTick)
+  const liveN = (tick.changed ?? []).includes('index.db')
+    ? tick.n : (tick.changed ?? []).includes('events.jsonl') ? tick.n : 0
+  const prevPath = React.useRef(null)
   React.useEffect(() => {
+    const silent = prevPath.current === path  // тот же путь → тик
+    prevPath.current = path
     let live = true
-    setLoading(true)
-    setErr(null)
+    if (!silent) {
+      setLoading(true)
+      setErr(null)
+    }
     get(path)
       .then((d) => { if (live) { setData(d); setLoading(false) } })
-      .catch((e) => { if (live) { setErr(String(e)); setLoading(false) } })
+      .catch((e) => {
+        if (live && !silent) { setErr(String(e)); setLoading(false) }
+      })  // тихий фейл: держим прошлый кадр
     return () => { live = false }
-  }, [path, tick])  // tick: SSE-канал сказал «данные изменились»
+  }, [path, liveN])
 
   const total = data?.total ?? 0
   const items = data?.items ?? []

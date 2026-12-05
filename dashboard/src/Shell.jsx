@@ -13,7 +13,7 @@ const NAV = [
   ['#/arch', 'Карта'],
 ]
 
-export const LiveTick = React.createContext(0)
+export const LiveTick = React.createContext({ n: 0, changed: [] })
 
 function useTheme() {
   const [theme, setTheme] = React.useState(() =>
@@ -30,12 +30,20 @@ function useTheme() {
 
 export default function Shell({ route, children }) {
   const [theme, setTheme] = useTheme()
-  const [tick, setTick] = React.useState(0)
+  // живой канал: сервер называет изменившиеся файлы + sig-отпечаток;
+  // одинаковый sig (реконнект стрима) — НЕ событие, страницу не дёргаем
+  const [tick, setTick] = React.useState({ n: 0, changed: [] })
+  const lastSig = React.useRef(null)
   React.useEffect(() => {
     const es = new EventSource('/api/stream')
     es.onmessage = (e) => {
-      try { if (JSON.parse(e.data).type === 'refresh') setTick((t) => t + 1) }
-      catch { /* мусорный кадр — игнор */ }
+      try {
+        const d = JSON.parse(e.data)
+        if (d.type !== 'refresh') return
+        if (d.sig && d.sig === lastSig.current) return
+        lastSig.current = d.sig
+        setTick((t) => ({ n: t.n + 1, changed: d.changed || [] }))
+      } catch { /* мусорный кадр — игнор */ }
     }
     return () => es.close()
   }, [])
