@@ -128,9 +128,14 @@ def run(vid: str, fullstack: bool, dry: bool):
         pg.goto("https://tyumen.hh.ru/", wait_until="domcontentloaded",
                 timeout=30000)
         pg.wait_for_timeout(2000)
-        if pg.evaluate("""() => [...document.querySelectorAll('button')]
-                .some(b => (b.innerText||'').trim()==='Войти'
-                     && b.offsetParent!==null)"""):
+        # «Войти» бывает и кнопкой, и ССЫЛКОЙ (редизайн hh 12.25: боевой
+        # урок 05.12 — гарды смотрели только button, сессия умерла, волна
+        # молча гоняла not_applied весь день)
+        if pg.evaluate("""() => [...document.querySelectorAll(
+                    'button, header a, a[data-qa="login"]')]
+                .some(el => ((el.innerText||'').trim()==='Войти'
+                          || (el.getAttribute('href')||'').includes('login'))
+                     && el.offsetParent!==null)"""):
             ctx.close()
             emit("login_dead")
             return 3

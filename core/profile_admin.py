@@ -50,6 +50,8 @@ CRED_LABELS = {
     "rabota_x_token": "rabota.ru — X-Token",
     "tg_bot_token": "Telegram — токен бота",
     "tg_chat_id": "Telegram — id чата",
+    "hh_login": "hh.ru — логин (email/телефон)",
+    "hh_password": "hh.ru — пароль",
 }
 
 # Инструкции к кредам (всплывающие подсказки в профиле): как добыть
@@ -69,6 +71,13 @@ CRED_HINTS = {
         "В Telegram напиши @userinfobot → он ответит твоим Id."
         " Вставь число сюда. Сначала нажми Start у своего нового бота,"
         " иначе он не сможет писать первым."),
+    "hh_login": (
+        "Email или телефон аккаунта hh.ru. Нужен автологину сессий"
+        " (core/session_keeper.py): конвейер сам проверяет сессию перед"
+        " волнами и входит, если hh её уронил."),
+    "hh_password": (
+        "Пароль аккаунта hh.ru. Хранится только в config/secrets.yml"
+        " (вне git), в интерфейсе показывается маской."),
 }
 
 # Подписи бортов для UI (id = ключи реестра PORTALS в core/scan.py)
