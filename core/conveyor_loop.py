@@ -223,11 +223,11 @@ def stop_daemon() -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="демон автоконвейера: циклы скан→JD→триаж→волна(бой)")
-    ap.add_argument("--interval-min", type=float, default=40,
-                    help="пауза между циклами, мин (по умолчанию 40)")
-    ap.add_argument("--waves", default="hh:3,rabota:2",
+    ap.add_argument("--interval-min", type=float, default=30,
+                    help="пауза между циклами, мин (по умолчанию 30)")
+    ap.add_argument("--waves", default="hh:3,rabota:5",
                     help="волны на цикл, формат hh:3,rabota:2")
-    ap.add_argument("--jd-limit", type=int, default=30)
+    ap.add_argument("--jd-limit", type=int, default=100)
     ap.add_argument("--dry", action="store_true",
                     help="волны без сабмита (прогон)")
     ap.add_argument("--once", action="store_true",
