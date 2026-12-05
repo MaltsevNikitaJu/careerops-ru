@@ -27,16 +27,21 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
 
 
 def pending_without_jd(db: Path, limit: int) -> list[dict]:
-    """Вакансии без JD, приоритет: hh (SSR работает) → остальные."""
+    """Вакансии без JD, приоритет: hh (SSR работает) → habr → rabota;
+    hirehi мимо: его SSR-страницы стабильно 404 (боевой лог 05.12 —
+    весь батч сгорал на них), отклики с hirehi идут через переход
+    на hh."""
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     rows = con.execute("""
         SELECT j.job_key, j.url, j.title, j.company, j.portal
         FROM jobs j
         LEFT JOIN jd_texts t ON t.job_key = j.job_key
         WHERE t.job_key IS NULL AND j.url != '' AND j.url IS NOT NULL
+          AND j.portal != 'hirehi'
         ORDER BY CASE WHEN j.portal = 'hh' THEN 0
                       WHEN j.portal = 'habr' THEN 1
-                      ELSE 2 END
+                      WHEN j.portal = 'rabota' THEN 2
+                      ELSE 3 END
         LIMIT ?
     """, (limit,)).fetchall()
     con.close()
