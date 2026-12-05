@@ -1,6 +1,6 @@
 # careerops-ru
 
-[![Version](https://img.shields.io/badge/version-0.7.0--alpha-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.7.1--alpha-blue)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Русскоязычная надстройка с веб-сервисом для поиска работы: скан бордов,

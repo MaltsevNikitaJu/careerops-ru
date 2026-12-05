@@ -234,3 +234,48 @@
   transform: translateX(-5px);
   transition: left 120ms var(--ease-out);
 }
+
+/* ── подсказки-инструкции: ⓘ + всплывашка ─────────────────────────────── */
+.pf-hint { position: relative; display: inline-flex; flex: none; }
+.pf-hint-btn {
+  border: none; background: none; color: var(--text-muted);
+  font: 600 13px var(--font-ui); cursor: help; padding: 0 4px;
+  line-height: 1; border-radius: 50%;
+  transition: color 120ms var(--ease-out);
+}
+.pf-hint-btn:hover, .pf-hint-btn:focus-visible {
+  color: var(--signal);
+  outline: none;
+}
+.pf-hint-btn:focus-visible {
+  outline: 2px solid var(--signal); outline-offset: 1px;
+}
+.pf-hint-pop {
+  position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(4px);
+  width: max-content; max-width: 320px;
+  background: var(--surface-1); color: var(--text-primary);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  box-shadow: 0 6px 18px rgba(9, 14, 20, 0.16);
+  padding: 10px 12px; font: 400 12.5px/1.5 var(--font-ui);
+  text-align: left; z-index: 20; pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 140ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+.pf-hint:hover .pf-hint-pop,
+.pf-hint:focus-within .pf-hint-pop {
+  opacity: 1; visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+/* край экрана: у первого столбца всплывашку не прижимает влево */
+.pf-cred-head .pf-hint-pop { left: 0; transform: translateY(4px); }
+.pf-cred-head .pf-hint:hover .pf-hint-pop,
+.pf-cred-head .pf-hint:focus-within .pf-hint-pop {
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-hint-pop { transition: none; }
+}
+
+.pf-card h2 { display: inline-flex; align-items: baseline; gap: 6px; }
