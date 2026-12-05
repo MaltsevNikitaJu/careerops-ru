@@ -178,9 +178,13 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
     cycle: list[dict] = []
     _write_state(last_cycle_at=_now(), last_cycle=[])
     steps = [
-        (["core/scan.py"], "1/6 скан бордов"),
-        (["core/fetch_jds.py", str(jd_limit)], "2/6 загрузка JD"),
-        (["core/auto_triage.py", "--rebuild-index"], "3/6 авто-триаж"),
+        (["core/scan.py"], "1/7 скан бордов"),
+        (["core/fetch_jds.py", str(jd_limit)], "2/7 загрузка JD"),
+        (["core/auto_triage.py", "--rebuild-index"], "3/7 авто-триаж"),
+        # liveness: мёртвые вакансии НЕ занимают слоты волн (боевой
+        # урок 05.12: топ-4 strong_apply оказались архивом, движок
+        # сжигал слоты и паузы на пустых страницах отклика)
+        (["core/check_liveness.py"], "4/7 актуальность"),
     ]
     for cmd, label in steps:
         if _stop_requested():
@@ -208,7 +212,7 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
         cmd = (["core/wave_rabota.py"] if board == "rabota"
                else ["core/wave.py"])
         cmd += [str(n)] + (["--dry"] if dry else [])
-        if not _run_step(cmd, f"{'4' if board == 'hh' else '5'}/6 "
+        if not _run_step(cmd, f"{'5' if board == 'hh' else '6'}/7 "
                               f"волна {board} ×{n}"
                           f"{' (dry)' if dry else ' (бой)'}", cycle):
             return {"cycle": cycle, "broken": f"волна {board}"}
@@ -218,12 +222,12 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
     # занят → шаг считается пропущенным, не ошибкой)
     if _stop_requested():
         return {"cycle": cycle, "broken": None, "stopped": True}
-    _write_state(current_step="6/6 сбор чатов")
+    _write_state(current_step="7/7 сбор чатов")
     print("\n" + "=" * 52 + "\n  6/6 сбор чатов hh\n" + "=" * 52,
           flush=True)
     r = subprocess.run([sys.executable, "core/chat_adapter.py"],
                        cwd=str(BASE))
-    cycle.append({"step": "6/6 сбор чатов hh", "ok": r.returncode == 0,
+    cycle.append({"step": "7/7 сбор чатов hh", "ok": r.returncode == 0,
                   "skipped": "профиль занят — скип" if r.returncode == 9
                   else None})
     _write_state(last_cycle=cycle)

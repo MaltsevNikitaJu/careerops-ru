@@ -226,13 +226,18 @@ def run(vid: str, fullstack: bool, dry: bool):
         # --- АВТОМАТ (максимум 25 итераций) ---
         outcome = "blocked"
         warn_hidden = False
+        no_dialog_page = False  # формы не было вовсе — страница мертва
         stall = {}  # защита от цикла: действие без эффекта 2 раза → пропуск
         for step in range(25):
             st = state(pg)
             s = st.get("state")
 
             if s in ("ALREADY", "NO_DIALOG"):
-                outcome = "already" if s == "ALREADY" else "submitted"
+                if s == "ALREADY":
+                    outcome = "already"
+                else:
+                    outcome = "submitted"
+                    no_dialog_page = True  # форму не нашли: applying некуда
                 break
             if s == "CAPTCHA":
                 outcome = "captcha"
@@ -355,6 +360,13 @@ def run(vid: str, fullstack: bool, dry: bool):
                   questions=questions,
                   evidence=truth if outcome in ("submitted", "already")
                   else None)
+        # форма не открылась вовсе (NO_DIALOG на прямой странице отклика):
+        # вакансия мертва/архивна — отмечаем done, чтобы волна не сжигала
+        # слоты и паузы на ней каждый цикл (боевой урок 05.12: топ-4
+        # strong_apply были архивом, ИТОГ волны = 0)
+        if no_dialog_page and final_status == "not_applied":
+            EV.append("hh", vid, "skipped", status="skipped",
+                      reason="dead_apply_page", title=title[:50])
         # канон письма: что реально ушло работодателю (показывается в
         # карточке вакансии — «какое сопроводительное было написано»).
         # Только факт-отклик: dry-прогоны канон не засоряют

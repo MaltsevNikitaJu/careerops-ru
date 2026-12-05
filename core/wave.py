@@ -142,6 +142,17 @@ def score_map() -> dict:
 _VAC_URL_RE = re.compile(r"/vacancy/([0-9A-Za-zА-Яа-яЁё_-]+)")
 
 
+_ARCHIVE_RE = re.compile(r"в архиве|архив с", re.I)
+
+
+def drop_archived(candidates: list[dict]) -> list[dict]:
+    """Мёртвые по титулу («В архиве с …») — мимо волны: боевой урок
+    05.12 — топ-1 кандидат strong_apply 4.9 оказался архивом, движок
+    сжёг на него слот и паузу."""
+    return [c for c in candidates
+            if not _ARCHIVE_RE.search(str(c.get("title") or ""))]
+
+
 def by_score_best_first(candidates: list[dict]) -> list[dict]:
     """Сортировка «лучшие первыми» (сравнение со старым движком 05.12:
     его пул шёл топ-скорными, наш хватал первые попавшиеся Pending —
@@ -322,8 +333,8 @@ def main(argv: list[str] | None = None) -> int:
             # заметка ревью волны 3: нечисловой vid валит int(vid)%3 в
             # hh_worker — пропускаем с логом, волну не роняем
             print(f"· skip {c.get('url', '?')}: нечисловой vid")
-    todo = by_score_best_first(
-        exclude_done(num, ev, skip_waiting_human=True))[:limit]
+    todo = by_score_best_first(drop_archived(
+        exclude_done(num, ev, skip_waiting_human=True)))[:limit]
     print(f"волна hh {'DRY' if a.dry else 'БОЙ'}: Pending hh {len(cands)}, "
           f"к откату {len(todo)} (лимит {limit})")
     if not todo:
