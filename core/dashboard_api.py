@@ -827,18 +827,16 @@ _WATCHDOG_LAST = {"t": 0.0}
 _WATCHDOG_COOLDOWN = 300  # с: анти-флап — не чаще подъёма в 5 минут
 
 
-def conveyor_state(watchdog: bool = True) -> dict:
+def conveyor_state() -> dict:
     """Статус демона автоконвейера (core/conveyor_loop.py): data/
     conveyor-state.json + проверка живости pid. Демона не было — честный
-    «остановлен» с подсказкой запуска.
+    «остановлен» с подсказкой запуска; pid протух — «умер».
 
-    Сторож (rm-daemon-watchdog, 05.12): state говорит «работает», а pid
-    мёртв — демон упал. Любой опрос статуса поднимает его заново
-    (conveyor_start) с кулдауном 5 мин против флапа; подъём — в журнал
-    пульта. watchdog=False — только чтение (кнопка «Включить» и тесты).
+    Чистое чтение, без побочных эффектов (security-ревью 05.12:
+    GET-роут не должен спавнить процессы — иначе csrf-стрелка <img>
+    поднимает демонов; авто-подъём живёт в серверном потоке
+    _watchdog_loop, с общим бюджетом rate-limit кнопки).
     """
-    import os
-    import time as _time
     p = BASE / "data" / "conveyor-state.json"
     st = {"running": False,
           "note": "демон не запускался — python core/conveyor_loop.py"}
@@ -855,21 +853,47 @@ def conveyor_state(watchdog: bool = True) -> dict:
         if not pid_alive(pid):
             st["running"] = False
             st["note"] = "процесс демона умер — смотри data/conveyor-state.json"
-            if watchdog and _time.monotonic() - _WATCHDOG_LAST["t"] \
-                    > _WATCHDOG_COOLDOWN:
-                _WATCHDOG_LAST["t"] = _time.monotonic()
-                try:
-                    r = conveyor_start()
-                    if r.get("started"):
-                        st.update(running=True, pid=r.get("pid"),
-                                  note="упал — поднят сторожем "
-                                       "(авто-подъём)")
-                        profile_admin._log_action(
-                            BASE, "watchdog",
-                            f"daemon auto-restart pid={r.get('pid')}")
-                except Exception:
-                    pass  # подъём не удался — честно показываем «умер»
     return st
+
+
+def _watchdog_loop() -> None:
+    """Серверный поток-сторож (rm-daemon-watchdog): раз в минуту
+    смотрит state; «работает» + мёртвый pid → авто-подъём.
+
+    Подъём — под _ACTION_LOCK с общим бюджетом _ACTION_LAST['conveyor']
+    (кнопка и сторож делят rate-limit, двойной спавн исключён),
+    кулдаун 5 мин против флапа, факт подъёма — в журнал пульта.
+    """
+    import time as _time
+    while True:
+        _time.sleep(60)
+        try:
+            st = conveyor_state()
+            if st.get("running"):
+                continue  # жив — не трогаем
+            # «работает» в файле, но мёртв — state уже сказал «умер»;
+            # поднимаем только если демон РАНЕЕ работал (pid в файле)
+            raw = json.loads(
+                (BASE / "data" / "conveyor-state.json")
+                .read_text(encoding="utf-8")) \
+                if (BASE / "data" / "conveyor-state.json").exists() else {}
+            if not (raw.get("running") and raw.get("pid")):
+                continue  # никогда не запускался/остановлен руками
+            with _ACTION_LOCK:
+                now = _time.monotonic()
+                if now - _ACTION_LAST.get("conveyor", 0.0) \
+                        < ACTION_MIN_PAUSE \
+                        or now - _WATCHDOG_LAST["t"] < _WATCHDOG_COOLDOWN:
+                    continue
+                _ACTION_LAST["conveyor"] = now
+                _WATCHDOG_LAST["t"] = now
+            r = conveyor_start()
+            if r.get("started"):
+                profile_admin._log_action(
+                    BASE, "watchdog",
+                    f"daemon auto-restart pid={r.get('pid')}")
+        except Exception:
+            pass  # сторож не роняет сервер
 
 
 def conveyor_start(base: Path | None = None) -> dict:
@@ -1270,6 +1294,9 @@ def main() -> int:
           f"(Ctrl+C — стоп)")
     if warn:
         print(f"⚠ {warn}")
+    import threading
+    threading.Thread(target=_watchdog_loop, daemon=True,
+                      name="conveyor-watchdog").start()
     srv.serve_forever()
     return 0
 
