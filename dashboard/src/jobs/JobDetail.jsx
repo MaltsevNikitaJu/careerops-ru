@@ -109,6 +109,20 @@ export default function JobDetail({ jobKey }) {
     }
   }
 
+  // автофетч JD (rm-jd-autofetch, 05.12): описания нет и карточка с
+  // борда — тянем один раз сразу, не дожидаясь кнопки. Тихо: ошибка
+  // не всплывает (кнопка остаётся для повтора), гонки нет — один
+  // выстрел на загрузку карточки (jd_autofired memory-гвард)
+  const autofired = React.useRef(null)
+  React.useEffect(() => {
+    if (!data || autofired.current === jobKey) return
+    if (data.jd_text || !data.url) return
+    autofired.current = jobKey
+    get(`/api/job/${encodeURIComponent(jobKey)}?fetch_jd=1`)
+      .then((d) => setData(d))
+      .catch(() => { /* тихо: кнопка «Подтянуть» остаётся */ })
+  }, [data, jobKey])
+
   const j = data
   const sal = formatSalary(j?.salary)
   // заголовок вкладки — титул вакансии; возврат на список восстановит
