@@ -350,13 +350,16 @@ function ActionPanel() {
 
 // Капча-очередь (events.jsonl waiting_human): вакансии, где движок
 // упёрся в капчу/ручной шаг. Пусто — панели нет (секция не шумит).
-function WaitPanel({ queue }) {
+function WaitPanel({ queue, stale = 0 }) {
   if (!queue?.length) return null
   return (
     <div className="card mon-wait">
       <h2>Ждут тебя: {queue.length}</h2>
       <p className="sub">движок упёрлся в капчу/ручной шаг — открой и
-        реши руками, волна больше не тронет эти вакансии</p>
+        реши руками, волна больше не тронет эти вакансии
+        {stale > 0 && (
+          <>; ещё {stale} протухших скрыто (7+ дней, вакансии закрыты)</>
+        )}</p>
       <ul className="mon-wait-list">
         {queue.map((c) => (
           <li key={c.vid}>
@@ -579,7 +582,8 @@ function Monitor() {
           <details className="fold" open>
             <summary>Ждут тебя: капчи —
               {' '}{data['/api/captcha-queue']?.queue?.length ?? 0}</summary>
-            <WaitPanel queue={data['/api/captcha-queue']?.queue} />
+            <WaitPanel queue={data['/api/captcha-queue']?.queue}
+              stale={data['/api/captcha-queue']?.stale ?? 0} />
           </details>
         </>
       )}

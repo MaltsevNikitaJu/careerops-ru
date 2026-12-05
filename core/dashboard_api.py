@@ -320,6 +320,8 @@ JOBS_PAGE = 24                                  # страница витрин�
 _JOB_ROUTE = re.compile(r"^/api/job/([^/]+)$")  # параметрический роут карточки
 # PUT-статус заявки и POST-такты пульта (спека 2026-11-29 pult-design)
 _JOB_STATUS_ROUTE = re.compile(r"^/api/job/([^/]+)/status$")
+CAPTCHA_TTL_DAYS = 7  # протухшая капча: вакансия закрыта, решать нечего
+
 _ACTION_ROUTE = re.compile(r"^/api/action/([a-z_]+)$")
 _CONVEYOR_ROUTE = re.compile(r"^/api/conveyor/(start|stop)$")
 
@@ -764,13 +766,33 @@ def captcha_queue(events_path: Path | None = None) -> list:
     """Капча-очередь hh: events.jsonl → waiting_human, только чтение
     (локов нет — журнал append-only, читаем строку за строкой). Семантика
     движка (engine.core.events): last-wins по vid среди статусов
-    need_human/blocked/captcha/anti_ai, платформа — hh."""
+    need_human/blocked/captcha/anti_ai, платформа — hh.
+
+    Протухшие (старше CAPTCHA_TTL_DAYS, директива 05.12): вакансия
+    давно закрыта, решать нечего — в очередь «Ждут тебя» не попадают,
+    считаются отдельно (stale), чтобы витрина не врала мёртвым грузом.
+    Правило то же, что у демона (_captcha_queue_len)."""
+    from datetime import datetime, timedelta
     p = bootstrap.EVENTS_PATH if events_path is None else Path(events_path)
     if not p.exists():  # чистый клон — очередь пуста, файл не создаём
-        return []
-    return [{"vid": str(r.get("vid") or ""), "status": r.get("status") or "",
-             "title": r.get("title") or "", "ts": r.get("ts") or ""}
-            for r in Events(p).waiting_human("hh")]
+        return [], []
+    horizon = datetime.now() - timedelta(days=CAPTCHA_TTL_DAYS)
+    fresh, stale = [], []
+    for r in Events(p).waiting_human("hh"):
+        row = {"vid": str(r.get("vid") or ""), "status": r.get("status")
+               or "", "title": r.get("title") or "", "ts": r.get("ts") or ""}
+        try:
+            is_stale = datetime.strptime(row["ts"] or "",
+                                         "%Y-%m-%d %H:%M:%S") <= horizon
+        except ValueError:
+            is_stale = False  # кривая дата — считаем живой (безопаснее)
+        (stale if is_stale else fresh).append(row)
+    return fresh, stale
+
+
+def captcha_queue_payload(events_path: Path | None = None) -> dict:
+    fresh, stale = captcha_queue(events_path)
+    return {"queue": fresh, "stale": len(stale)}
 
 
 def today_counts(base: Path | None = None) -> dict:
@@ -929,7 +951,7 @@ def build_routes() -> dict:
         "/api/followups": lambda q: {"due": tracker.due_followups()},
         "/api/events": lambda q: {"events": ledger_tail()},
         "/api/index/stats": lambda q: index_stats(),
-        "/api/captcha-queue": lambda q: {"queue": captcha_queue()},
+        "/api/captcha-queue": lambda q: captcha_queue_payload(),
         "/api/conveyor-state": lambda q: conveyor_state(),
         "/api/chats": lambda q: chats_payload(),
     }
