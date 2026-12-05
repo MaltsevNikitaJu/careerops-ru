@@ -59,6 +59,19 @@ function Msg({ m }) {
   )
 }
 
+// Заголовок группы профиля (директива 05.12: «нормальные разделения»):
+// крупные смысловые блоки с воздухом, карточки — внутри своей группы.
+function SectionTitle({ n, title, sub }) {
+  return (
+    <div className="pf-section">
+      <h2 className="pf-section-title">
+        <span className="pf-section-n">{n}</span> {title}
+      </h2>
+      {sub && <p className="pf-section-sub">{sub}</p>}
+    </div>
+  )
+}
+
 // Подсказка-инструкция (директива 05.12): ⓘ напротив поля, всплывашка
 // по hover/focus — инструкции не загромождают страницу. Доступность:
 // кнопка с aria-label, содержимое связано через aria-describedby.
@@ -82,6 +95,7 @@ function CredRow({ cred, putCred }) {
   const [busy, setBusy] = React.useState(false)
   const [msg, setMsg] = React.useState(null)
   const [ask, setAsk] = React.useState(false)
+  const [reveal, setReveal] = React.useState(false)  // 👁: ввод видим
 
   const doPut = async (v) => {
     setAsk(false)
@@ -121,7 +135,8 @@ function CredRow({ cred, putCred }) {
         </span>
       </div>
       <div className="pf-cred-form">
-        <input type="password" autoComplete="off" spellCheck="false"
+        <input type={reveal ? 'text' : 'password'} autoComplete="off"
+          spellCheck="false"
           value={value} disabled={busy}
           aria-label={`${cred.label || cred.key} — новое значение`}
           placeholder="новое значение…"
@@ -130,6 +145,13 @@ function CredRow({ cred, putCred }) {
             setAsk(false)
             setMsg(null)
           }} />
+        <button type="button" className="pf-reveal"
+          aria-label={reveal ? 'скрыть ввод' : 'показать ввод'}
+          aria-pressed={reveal}
+          title={reveal ? 'скрыть ввод' : 'показать ввод'}
+          disabled={busy} onClick={() => setReveal((v) => !v)}>
+          {reveal ? '🙈' : '👁'}
+        </button>
         <button type="button" className="pf-btn" onClick={onSave}
           disabled={busy}>
           {busy ? 'Сохраняю…' : 'Сохранить'}
@@ -467,6 +489,9 @@ export default function ProfilePage() {
 
       {data && (
         <>
+          <SectionTitle n="1" title="Доступы к сайтам"
+            sub="креды бордов и уведомлений: движок сам заходит по ним
+              (хранитель сессии hh входит при падении)" />
           <section className="pf-card">
             <h2>Креды бордов</h2>
             <p className="sub">токены живут в config/secrets.yml (вне git);
@@ -480,8 +505,10 @@ export default function ProfilePage() {
             ))}
           </section>
 
+          <SectionTitle n="2" title="Где ищем"
+            sub="какие борды сканирует конвейер и по каким запросам" />
           <section className="pf-card">
-            <h2>Где ищем</h2>
+            <h2>Борды</h2>
             <p className="sub">выключенный борд не сканируется и в волны
               не попадает; бейдж — откуда флаг: конфиг (engine.yml)
               или дефолт реестра</p>
@@ -502,8 +529,11 @@ export default function ProfilePage() {
             </div>
           </section>
 
+          <SectionTitle n="3" title="Кто я"
+            sub="канон профиля кандидата: контакты, планка, пороги
+              отбора — движок подставляет это в отклики и письма" />
           <section className="pf-card">
-            <h2>Кто я</h2>
+            <h2>Паспорт</h2>
             <p className="sub">канон профиля: базовые поля правятся в
               «Данных кандидата» ниже, пороги/каденция — только в файле</p>
             <div className="pf-who">
