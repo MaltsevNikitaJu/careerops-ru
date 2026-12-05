@@ -30,36 +30,40 @@ export function StatusChip({ status }) {
   )
 }
 
-export function ScoreChip({ score }) {
-  // нет оценки — тире мелким моно: держит место в правом краю мета-строки,
-  // чтобы карточки без скора не «сдвигали» дату (чипом не делаем —
+export function ScoreChip({ score, big = false }) {
+  // нет оценки — тире мелким моно: держит место в правом краю карточки,
+  // чтобы карточки без скора не «сдвигали» строку (чипом не делаем —
   // тире не состояние, placeholder)
   if (score == null || score === '') {
     return <span className="jb-score jb-score-empty" title="нет оценки">—</span>
   }
   const v = typeof score === 'number' ? score.toFixed(1) : score
   const tone = score >= 4 ? 'good' : score >= 3.5 ? 'warn' : 'muted'
-  return <span className={`jb-chip jb-score tone-${tone}`}>{v}</span>
+  return <span className={`jb-chip jb-score tone-${tone}${big ? ' jb-score-big' : ''}`}
+    title="скор триажа/отчёта">{v}</span>
 }
 
-function JobCard({ j }) {
+// Редизайн карточки v4 (interface-design: иерархия — весом и порядком,
+// «метрика ведёт»): титул → компания·деньги → статус-строка. Дата
+// отклика (applied_at) важнее даты публикации — в «Откликах» показываем
+// её; скор — крупный бейдж в правом верхнем углу; письмо — явный бейдж
+// «письмо ушло», а не точка-гадание.
+function JobCard({ j, appliedView = false }) {
   const sal = formatSalary(j.salary)
-  const grade = gradeOf(j)  // hirehi: «[грейд: …]» в description
-  // hover-превью: полное название + компания + зарплата + дата ISO
-  // (карточка режет длинные строки, тултип показывает целое)
   const tip = [
     j.title || 'без названия',
     j.company || 'компания не указана',
     sal || 'зарплата не указана',
-    j.posted || '',
+    appliedView && j.applied_at ? `отклик: ${j.applied_at}`
+      : (j.posted || ''),
   ].filter(Boolean).join('\n')
   return (
-    <a className="jb-card" href={`#/job/${j.job_key}`} title={tip}
+    <a className={`jb-card${appliedView ? ' jb-card-applied' : ''}`}
+      href={`#/job/${j.job_key}`} title={tip}
       onClick={() => sessionStorage.setItem('jobs-nav', '1')}>
       <div className="jb-card-top">
         <span className="jb-title">{j.title || 'без названия'}</span>
-        {grade && <span className="jb-chip jb-grade">{grade}</span>}
-        <StatusChip status={j.status} />
+        <ScoreChip score={j.score} big />
       </div>
       <div className="jb-card-mid">
         <span className="jb-co">{j.company || 'компания не указана'}</span>
@@ -68,17 +72,66 @@ function JobCard({ j }) {
           : <span className="jb-sal-none">зарплата не указана</span>}
       </div>
       <div className="jb-card-meta">
-        <span className="jb-portal">{PORTAL_RU[j.portal] ?? j.portal ?? '?'}</span>
+        <StatusChip status={j.status} />
+        {j.has_letter ? (
+          <span className="jb-chip tone-info jb-letter"
+            title="сопроводительное отправлено — текст в детали">письмо</span>
+        ) : null}
         {isRemote(j) && <span className="jb-chip tone-good">удалённо</span>}
-        {j.has_jd && <span className="jb-tag" title="есть описание">●</span>}
-        {j.has_report && <span className="jb-tag" title="есть отчёт">▲</span>}
         <span className="jb-flex" />
-        <ScoreChip score={j.score} />
-        {j.posted && (
-          <span className="jb-date" title={j.posted}>{relDateRu(j.posted)}</span>
-        )}
+        <span className="jb-portal">{PORTAL_RU[j.portal] ?? j.portal ?? '?'}</span>
+        {appliedView && j.applied_at
+          ? <span className="jb-date jb-date-applied"
+            title={`отклик: ${j.applied_at}`}>
+            {relDateRu(j.applied_at)}
+          </span>
+          : j.posted && (
+            <span className="jb-date" title={j.posted}>
+              {relDateRu(j.posted)}
+            </span>
+          )}
       </div>
     </a>
+  )
+}
+
+// «Отклики» двумя секциями (директива 05.12: «в первую очередь
+// сегодняшние»): карточки со сегодня — первой секцией с сигнальной
+// строкой, остальное — под приглушённой «ранее». Список приходит
+// отсортированным по applied_at DESC.
+function AppliedSections({ items }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const isToday = (j) => (j.applied_at || '').startsWith(today)
+  const todays = items.filter(isToday)
+  const rest = items.filter((j) => !isToday(j))
+  const nWord = (n) => (n === 1 ? 'отклик' : n < 5 ? 'отклика' : 'откликов')
+  return (
+    <>
+      {todays.length > 0 && (
+        <>
+          <div className="jb-sec-label on">
+            сегодня · {todays.length} {nWord(todays.length)}
+          </div>
+          <div className="jb-grid">
+            {todays.map((j) => (
+              <JobCard key={j.job_key} j={j} appliedView />
+            ))}
+          </div>
+        </>
+      )}
+      {rest.length > 0 && (
+        <>
+          <div className="jb-sec-label">
+            {todays.length > 0 ? 'ранее' : 'последние отклики'}
+          </div>
+          <div className="jb-grid">
+            {rest.map((j) => (
+              <JobCard key={j.job_key} j={j} appliedView />
+            ))}
+          </div>
+        </>
+      )}
+    </>
   )
 }
 
@@ -133,16 +186,18 @@ export default function JobsPage() {
 
   const effStatus = view === 'applied'
     ? 'отклик,ответ,ждёт' : status
+  const effSort = view === 'applied' && sort === 'posted'
+    ? 'applied' : sort
   const path = React.useMemo(() => {
     const p = new URLSearchParams()
     if (portal) p.set('portal', portal)
     if (effStatus) p.set('status', effStatus)
     if (scoreMin) p.set('score_min', scoreMin)
     if (q) p.set('q', q)
-    p.set('sort', sort)
+    p.set('sort', effSort)
     p.set('page', String(page))
     return `/api/jobs?${p}`
-  }, [portal, effStatus, scoreMin, q, sort, page])
+  }, [portal, effStatus, scoreMin, q, effSort, page])
 
   const tick = React.useContext(LiveTick)
   React.useEffect(() => {
@@ -254,9 +309,11 @@ export default function JobsPage() {
         </div>
       ) : (
         <>
-          <div className="jb-grid">
-            {items.map((j) => <JobCard key={j.job_key} j={j} />)}
-          </div>
+          {view === 'applied'
+            ? <AppliedSections items={items} />
+            : <div className="jb-grid">
+              {items.map((j) => <JobCard key={j.job_key} j={j} />)}
+            </div>}
           <Pager page={page} pages={pages} total={total}
             loading={loading} setPage={setPage} />
         </>

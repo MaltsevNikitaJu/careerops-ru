@@ -412,3 +412,31 @@
   .jb-tl li { flex-wrap: wrap; gap: 6px 12px; }
   .jb-tl-src { margin-left: 98px; }
 }
+
+/* ── v4: секции «сегодня/ранее», карточка-метрика ──────────────────────── */
+.jb-sec-label {
+  font: 600 12px var(--font-ui); color: var(--text-muted);
+  text-transform: none; letter-spacing: 0.01em;
+  margin: 4px 0 8px;
+}
+.jb-sec-label.on {
+  color: var(--good);
+  display: flex; align-items: center; gap: 8px;
+}
+.jb-sec-label.on::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--good);
+}
+.jb-score-big {
+  font-size: 13px; padding: 4px 9px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.jb-card .jb-card-top { align-items: flex-start; gap: 10px; }
+.jb-card .jb-score-big { flex: none; margin-top: -1px; }
+.jb-letter {
+  font-size: 10.5px;
+}
+.jb-date-applied {
+  color: var(--signal); font-weight: 500;
+}
+.jb-card-applied .jb-card-meta { gap: 6px; }

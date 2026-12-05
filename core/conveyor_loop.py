@@ -83,12 +83,26 @@ def _pid_alive(pid: int | None) -> bool:
 
 
 def _captcha_queue_len() -> int:
-    """Живая капча-очередь hh (waiting_human) — семантика wave.py --status."""
+    """Свежая капча-очередь hh: waiting_human моложе 7 дней.
+
+    Протухшие записи (вакансия давно закрыта — 23.11 и старше) не
+    считаются: они навсегда вешали блок «17 ≥ 15» на hh-волны, хотя
+    решать там уже нечего."""
     try:
         from engine.core.events import Events
-        return len(Events(EVENTS_PATH).waiting_human("hh"))
+        rows = Events(EVENTS_PATH).waiting_human("hh")
     except Exception:
         return 0
+    from datetime import datetime, timedelta
+    horizon = datetime.now() - timedelta(days=7)
+    n = 0
+    for r in rows:
+        try:
+            if datetime.strptime(str(r.get("ts") or ""), "%Y-%m-%d %H:%M:%S")                     > horizon:
+                n += 1
+        except ValueError:
+            n += 1  # кривая дата — считаем свежей (безопаснее)
+    return n
 
 
 def _chat_lock_alive() -> bool:
@@ -225,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         description="демон автоконвейера: циклы скан→JD→триаж→волна(бой)")
     ap.add_argument("--interval-min", type=float, default=30,
                     help="пауза между циклами, мин (по умолчанию 30)")
-    ap.add_argument("--waves", default="hh:3,rabota:5",
+    ap.add_argument("--waves", default="hh:4,rabota:4",
                     help="волны на цикл, формат hh:3,rabota:2")
     ap.add_argument("--jd-limit", type=int, default=100)
     ap.add_argument("--dry", action="store_true",

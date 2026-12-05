@@ -2754,7 +2754,11 @@ def t_vitrina_api():
                      "first_seen": "2026-11-20", "salary": "",
                      "status": "responded", "score": 4.6,
                      "decision": "strong_apply", "tracker_num": "3",
-                     "hh_id": "777777", "has_jd": True,
+                     "hh_id": "777777",
+                     # 05.12: applied_at из заявки трекера, has_letter —
+                     # по канону data/letters/ (в мини-каноне писем нет)
+                     "applied_at": "2026-11-21", "has_letter": 0,
+                     "has_jd": True,
                      "has_report": True}, alpha
     jun = next(i for i in r["items"] if i["job_key"] == "hh:111111")
     assert jun["has_jd"] is True and jun["has_report"] is False \

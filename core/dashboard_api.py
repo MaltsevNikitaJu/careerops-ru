@@ -511,6 +511,8 @@ def jobs_list(q: dict, db_path: Path | None = None,
     # случайном порядке sha1-ключей)
     fresh = "COALESCE(NULLIF(posted, ''), first_seen) DESC"
     order = (f"score DESC, {fresh}, job_key" if sort == "score"
+             else f"applied_at DESC, {fresh}, job_key"
+             if sort == "applied"
              else f"{fresh}, job_key")
     con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
     try:
