@@ -3843,25 +3843,40 @@ def t_pult():
             subprocess.Popen = orig_popen
             api.BASE = orig_base
 
-        # ── 4. капча-очередь: фильтр hh/waiting, поля, чистый клон ─────
+        # ── 4. капча-очередь: фильтр hh/waiting, TTL протухших, клон ──
+        import time as _tm
+        from datetime import datetime as _dt, timedelta as _td
+
+        def _day(offset: int) -> str:
+            return (_dt.now() + _td(days=offset)).strftime("%Y-%m-%d")
+
         ev = d / "events.jsonl"
         ev.write_text("\n".join([
-            json.dumps({"ts": "2026-11-29 10:00:00", "platform": "hh",
+            json.dumps({"ts": _day(0) + " 10:00:00", "platform": "hh",
                         "vid": "9001", "event": "captcha",
                         "status": "captcha", "title": "Frontend Vue"}),
-            json.dumps({"ts": "2026-11-29 10:05:00", "platform": "hh",
+            json.dumps({"ts": _day(-30) + " 10:00:00", "platform": "hh",
+                        "vid": "9004", "event": "captcha",
+                        "status": "captcha", "title": "Протухшая"}),
+            json.dumps({"ts": _day(0) + " 10:05:00", "platform": "hh",
                         "vid": "9002", "event": "applied",
                         "status": "applied"}),
-            json.dumps({"ts": "2026-11-29 10:06:00", "platform": "rabota",
+            json.dumps({"ts": _day(0) + " 10:06:00", "platform": "rabota",
                         "vid": "9003", "event": "need_human",
                         "status": "need_human"}),
             "не-json-мусор",
         ]) + "\n", encoding="utf-8")
-        q = api.captcha_queue(ev)
-        assert q == [{"vid": "9001", "status": "captcha",
-                      "title": "Frontend Vue",
-                      "ts": "2026-11-29 10:00:00"}], q
-        assert api.captcha_queue(d / "nope.jsonl") == [], "нет файла — не падаем"
+        # контракт 05.12: (fresh, stale) — протухшие (7+ дней) в «Ждут
+        # тебя» не попадают, считаются отдельно
+        fresh, stale = api.captcha_queue(ev)
+        assert fresh == [{"vid": "9001", "status": "captcha",
+                          "title": "Frontend Vue",
+                          "ts": _day(0) + " 10:00:00"}], fresh
+        assert [r["vid"] for r in stale] == ["9004"], stale
+        pl = api.captcha_queue_payload(ev)
+        assert pl == {"queue": fresh, "stale": 1}, pl
+        assert api.captcha_queue(d / "nope.jsonl") == ([], []), \
+            "нет файла — не падаем"
         routes = api.build_routes()
         assert "/api/captcha-queue" in routes, "нет роута капча-очереди"
         assert "/api/profile/candidate" in api.PUT_ROUTES, \
