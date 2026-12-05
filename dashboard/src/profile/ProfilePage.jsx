@@ -59,6 +59,21 @@ function Msg({ m }) {
   )
 }
 
+// Подсказка-инструкция (директива 05.12): ⓘ напротив поля, всплывашка
+// по hover/focus — инструкции не загромождают страницу. Доступность:
+// кнопка с aria-label, содержимое связано через aria-describedby.
+export function Hint({ text, label = 'подсказка' }) {
+  if (!text) return null
+  const id = React.useId()
+  return (
+    <span className="pf-hint">
+      <button type="button" className="pf-hint-btn" aria-label={label}
+        aria-describedby={id} tabIndex={0}>ⓘ</button>
+      <span className="pf-hint-pop" role="tooltip" id={id}>{text}</span>
+    </span>
+  )
+}
+
 // Кред борда: маска или «не задан», инпут «новое значение» +
 // «Сохранить». Пустой инпут на заданном креде = «Удалить» —
 // сначала инлайн-подтверждение «да/нет», только потом PUT.
@@ -99,6 +114,8 @@ function CredRow({ cred, putCred }) {
     <div className="pf-cred">
       <div className="pf-cred-head">
         <span className="pf-cred-label">{cred.label || cred.key}</span>
+        <Hint text={cred.hint}
+          label={`как получить: ${cred.label || cred.key}`} />
         <span className={cred.set ? 'pf-cred-mask' : 'pf-cred-unset'}>
           {cred.set ? (cred.masked || 'задан') : 'не задан'}
         </span>
@@ -196,6 +213,7 @@ function QueriesBox({ board, label, queries, putQueries, hint }) {
     <div className="pf-q">
       <div className="pf-q-head">
         <span className="pf-q-label">{label}</span>
+        <Hint text="Один поисковый запрос в строке — как на борде. Синонимы расширяют охват: «frontend удаленно», «vue разработчик». Читается сканом на каждом такте конвейера." />
         <button type="button" className="pf-btn" onClick={save}
           disabled={busy || !dirty}>
           {busy ? 'Сохраняю…' : 'Сохранить'}
@@ -239,7 +257,8 @@ function ThresholdCard({ th, onSaved }) {
   }
   return (
     <section className="pf-card">
-      <h2>Порог отбора</h2>
+      <h2>Порог отбора
+        <Hint text="Минимальный скор, с которого конвейер отправляет отклики. Скор ставит авто-триаж по стеку из описания вакансии: Vue/Bitrix поднимают, Java/QA топят. Порог применяется со следующей волны — воркеры перечитывают его на каждом такте." /></h2>
       <p className="sub">минимальный скор, с которого конвейер откликается;
         ниже 3.5 — откровенный мусор, выше 4.5 — перехлёстывает
         «полный приоритет». Действует со следующей волны</p>

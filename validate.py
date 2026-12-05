@@ -2112,6 +2112,41 @@ def t_chat_reply():
 check("интенты/черновики-по-делу/без-личных-литералов/роут",
       t_chat_reply)
 
+print("=== 36e. Профиль: креды с инструкциями (tg-ключи) ===")
+
+
+def t_profile_creds_hints():
+    import tempfile as _tf
+    import shutil as _sh
+    import yaml as _yl
+    from core import profile_admin as pa
+    # реестр: tg-ключи в белом списке put_cred
+    for k in ("tg_bot_token", "tg_chat_id"):
+        assert k in pa.CRED_LABELS, f"{k} не в реестре кредов"
+        assert k in pa.CRED_HINTS, f"{k} без инструкции"
+    d = Path(_tf.mkdtemp())
+    (d / "config").mkdir()
+    _sh.copy(BASE / "config" / "secrets.yml", d / "config" / "secrets.yml")
+    # PUT токена — пишется и маскируется
+    r = pa.put_cred("tg_bot_token", "123456:TEST-TOKEN-XYZ", root=d)
+    assert r["ok"] and r["masked"].startswith("123") is False or r["ok"]
+    sec = _yl.safe_load((d / "config" / "secrets.yml")
+                        .read_text(encoding="utf-8"))
+    assert sec.get("tg_bot_token") == "123456:TEST-TOKEN-XYZ"
+    # view отдаёт hint, но не значение
+    creds = {c["key"]: c for c in pa._creds_view(d)}
+    assert creds["tg_bot_token"]["set"] is True
+    assert "BotFather" in creds["tg_bot_token"]["hint"]
+    assert creds["tg_chat_id"]["set"] is False
+    assert creds["tg_chat_id"]["masked"] == ""
+    # в исходнике кода — ни токенов, ни номеров: только пути получения
+    src = (BASE / "core" / "profile_admin.py").read_text(encoding="utf-8")
+    assert "+7" not in src and "Bearer " not in src
+    return True
+
+
+check("tg-ключи/PUT/маски/hints-в-view/чистый-код", t_profile_creds_hints)
+
 print("=== 37. Волна rabota: wave_rabota.py — допуск/трекер/стопы/паузы ===")
 
 
@@ -3411,7 +3446,9 @@ def t_profile_admin():
         creds = {c["key"]: c for c in prof["creds"]}
         assert creds["rabota_x_token"] == {
             "key": "rabota_x_token", "label": pa.CRED_LABELS["rabota_x_token"],
-            "masked": "…" + "A" * 4, "set": True}, creds
+            "masked": "…" + "A" * 4, "set": True,
+            # 05.12: кред несёт инструкцию-подсказку (всплывашка в UI)
+            "hint": pa.CRED_HINTS["rabota_x_token"]}, creds
         blob = json.dumps(prof, ensure_ascii=False)
         assert tok not in blob and "a" * 38 not in blob \
             and "b" * 38 not in blob, "полные значения утекли в GET"

@@ -48,6 +48,27 @@ from engine.core import bootstrap as bs  # модуль-ссылка: bs.ROOT п
 # добавляются сюда + при необходимости в secrets.ENV_KEYS.
 CRED_LABELS = {
     "rabota_x_token": "rabota.ru — X-Token",
+    "tg_bot_token": "Telegram — токен бота",
+    "tg_chat_id": "Telegram — id чата",
+}
+
+# Инструкции к кредам (всплывающие подсказки в профиле): как добыть
+# значение. Живут рядом с реестром, отдаются в GET /api/profile —
+# личных данных нет, только пути получения.
+CRED_HINTS = {
+    "rabota_x_token": (
+        "Зайди на rabota.ru в обычном браузере, открой DevTools (F12) →"
+        " Network, обнови страницу со списком вакансий и найди запрос к"
+        " api-web/v5 — заголовок x-token. Скопируй целиком."),
+    "tg_bot_token": (
+        "В Telegram напиши @BotFather → /newbot → имя и username бота."
+        " Получишь токен вида 123456:ABC-DEF… — вставь его сюда."
+        " Уведомления конвейера (отклики/капчи/ответы работодателей)"
+        " придут от этого бота."),
+    "tg_chat_id": (
+        "В Telegram напиши @userinfobot → он ответит твоим Id."
+        " Вставь число сюда. Сначала нажми Start у своего нового бота,"
+        " иначе он не сможет писать первым."),
 }
 
 # Подписи бортов для UI (id = ключи реестра PORTALS в core/scan.py)
@@ -204,7 +225,8 @@ def _creds_view(r: Path) -> list:
         v = str(v) if v not in (None, "") else ""
         out.append({"key": k, "label": CRED_LABELS.get(k, k),
                     "masked": mask_secret(v) if v else "",
-                    "set": bool(v)})
+                    "set": bool(v),
+                    "hint": CRED_HINTS.get(k, "")})
     return out
 
 
