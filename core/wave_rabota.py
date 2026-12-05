@@ -305,7 +305,9 @@ def main(argv: list[str] | None = None) -> int:
             # vid rabota в URL числовой; записи без цифр в пути волна не катает
             print(f"· skip {c.get('url', '?')}: нечисловой vid")
     admitted = admit(num, cfg)
-    todo = exclude_done(admitted, ev, platform="rabota")[:limit]
+    from core.wave import by_score_best_first
+    todo = by_score_best_first(
+        exclude_done(admitted, ev, platform="rabota"))[:limit]
     print(f"волна rabota {'DRY' if a.dry else 'БОЙ'}: Pending rabota "
           f"{len(cands)}, допуск {len(admitted)}, к откату {len(todo)} "
           f"(лимит {limit})")
