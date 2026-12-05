@@ -132,9 +132,29 @@ def _applied_total() -> int:
     return n
 
 
-def _applied_since(baseline: int) -> int:
-    """Сколько боевых откликов с момента старта демона."""
-    return max(0, _applied_total() - baseline)
+def _applied_rows_since(started_iso: str) -> list[dict]:
+    """Боевые отклики ПОСЛЕ момента старта демона (ts-фильтр):
+    [{platform, title}] — для счётчика сеанса и TG-сводки.
+
+    Раньше счётчик считался дельтой базы — импорт истории в
+    events.jsonl (22 старых отклика 05.12) накрутил его до 22 при
+    нуле реальных: дельта не отличает «случилось» от «дописали
+    задним числом». Ts-фильтр — честная семантика."""
+    out: list[dict] = []
+    try:
+        with open(EVENTS_PATH, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("event") == "applied" \
+                        and str(r.get("ts") or "") >= started_iso:
+                    out.append({"platform": r.get("platform") or "?",
+                                "title": r.get("title") or ""})
+    except FileNotFoundError:
+        pass
+    return out
 
 
 def _run_step(cmd: list[str], label: str, cycle: list) -> bool:
@@ -147,23 +167,8 @@ def _run_step(cmd: list[str], label: str, cycle: list) -> bool:
     return ok
 
 
-def _new_applies_since(baseline: int) -> list[dict]:
-    """Боевые отклики с момента старта демона → [{platform, title}]."""
-    out = []
-    try:
-        with open(EVENTS_PATH, encoding="utf-8") as f:
-            rows = [json.loads(l) for l in f if l.strip()]
-    except (FileNotFoundError, ValueError):
-        return out
-    appl = [r for r in rows if r.get("event") == "applied"]
-    for r in appl[baseline:]:
-        out.append({"platform": r.get("platform") or "?",
-                    "title": r.get("title") or ""})
-    return out
-
-
 def _negotiations() -> list[dict]:
-    """Переговоры из reply-candidates.json (собрал шаг 6/6)."""
+    """Переговоры из reply-candidates.json (собрал шаг 7/7)."""
     try:
         d = json.loads((BASE / "data" / "reply-candidates.json")
                        .read_text(encoding="utf-8"))
@@ -173,7 +178,7 @@ def _negotiations() -> list[dict]:
 
 
 def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
-               baseline_applies: int = 0) -> dict:
+               started_iso: str = "") -> dict:
     """Полный такт: скан → JD → триаж → волны. Возвращает сводку шагов."""
     cycle: list[dict] = []
     _write_state(last_cycle_at=_now(), last_cycle=[])
@@ -237,7 +242,7 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
     try:
         from core import tg_notify
         from core.dashboard_api import captcha_queue
-        applies = _new_applies_since(baseline_applies)
+        applies = _applied_rows_since(started_iso)
         fresh_cap = len(captcha_queue()[0])
         negs = _negotiations()
         tg_notify.notify_all(applies=applies, captcha_fresh=fresh_cap,
@@ -309,18 +314,18 @@ def main(argv: list[str] | None = None) -> int:
     except (AttributeError, ValueError):
         pass
 
-    baseline = _applied_total()
+    started_iso = _now()
     _write_state(running=True, pid=os.getpid(), mode="dry" if a.dry else "live",
-                 started=_now(), cycles=0, applies=0)
+                 started=started_iso, cycles=0, applies=0)
     print(f"демон автоконвейера: pid={os.getpid()}, режим="
           f"{'dry' if a.dry else 'БОЕВОЙ'}, волны={a.waves}, "
           f"пауза {a.interval_min} мин", flush=True)
 
     cycles = 0
     while not _stop_requested():
-        res = one_cycle(waves, a.jd_limit, a.dry, baseline)
+        res = one_cycle(waves, a.jd_limit, a.dry, started_iso)
         cycles += 1
-        applied = _applied_since(baseline)
+        applied = len(_applied_rows_since(started_iso))
         _write_state(cycles=cycles, applies=applied,
                      last_error=res["broken"],
                      current_step=None)
