@@ -2004,6 +2004,42 @@ check("map_row/статусы/score N/A/идемпотентность/events=im
 
 # Секция Task 11: живой прогон rabota_respond НЕ тестируется (браузер/антибот) —
 # семантика покрыта чистыми функциями и фейковым _spawn/_sleep на tmp-трекере.
+print("=== 36c. TG-уведомления: форматтеры/диффы/тихий-пропуск ===")
+
+
+def t_tg_notify():
+    import tempfile as _tf
+    from core import tg_notify as tg
+    m = tg.fmt_applies([{"title": "Frontend Vue", "platform": "hh"}])
+    assert m.startswith("🚀") and "Frontend Vue" in m and "(hh)" in m, m
+    assert tg.fmt_applies([]) == ""
+    assert "3 капчи" in tg.fmt_captcha(3) and tg.fmt_captcha(0) == ""
+    m2 = tg.fmt_replies([{"vacancy_title": "Dev", "company": "Corp",
+                          "status": "interview"}])
+    assert "собеседование" in m2 and "Corp" in m2, m2
+    # дифф ответов: снапшот во временном файле — смена статуса/новая
+    d = Path(_tf.mkdtemp())
+    tg.LAST_STATE = d / "tg-last.json"
+    negs = [{"vacancy_title": "A", "company": "C", "status": "responded"},
+            {"vacancy_title": "B", "company": "C", "status": "interview"}]
+    first = tg.diff_replies(negs)
+    assert len(first) == 2, first  # всё новое
+    again = tg.diff_replies(negs)
+    assert again == [], again      # без изменений — тишина
+    negs[0]["status"] = "offer"
+    changed = tg.diff_replies(negs)
+    assert len(changed) == 1 and changed[0]["status"] == "offer", changed
+    # без токена send() тихо False и не падает
+    assert tg.send("тест") is False
+    # пример секрета знает про ключи
+    ex = (BASE / "examples" / "secrets.example.yml")         .read_text(encoding="utf-8")
+    assert "tg_bot_token" in ex and "tg_chat_id" in ex
+    return True
+
+
+check("форматтеры/дифф-ответов/тихий-пропуск/пример-конфига",
+      t_tg_notify)
+
 print("=== 36b. Ранг-гвард: одна компания — один ранг (05.12) ===")
 
 
