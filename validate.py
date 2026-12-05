@@ -2004,6 +2004,48 @@ check("map_row/статусы/score N/A/идемпотентность/events=im
 
 # Секция Task 11: живой прогон rabota_respond НЕ тестируется (браузер/антибот) —
 # семантика покрыта чистыми функциями и фейковым _spawn/_sleep на tmp-трекере.
+print("=== 36b. Ранг-гвард: одна компания — один ранг (05.12) ===")
+
+
+def t_rank_gate():
+    import sqlite3 as _sq
+    import tempfile as _tf
+    from lib import rank_gate as rg
+    assert rg.rank_of("Senior Fullstack") == "senior"
+    assert rg.rank_of("младший разработчик") == "junior"
+    assert rg.rank_of("Ведущий программист 1С") == "lead"
+    assert rg.rank_of("Стажер Python") == "intern"
+    assert rg.rank_of("Middle+/Senior Vue") == "middle"         or rg.rank_of("Middle+/Senior Vue") == "senior"  # любой маркер
+    assert rg.rank_of("Frontend-разработчик") == ""
+    assert rg.norm_company('ООО «Ромашка»') == rg.norm_company("Ромашка")         == rg.norm_company("  ромашка ")
+    d = Path(_tf.mkdtemp())
+    db = d / "index.db"
+    con = _sq.connect(db)
+    con.executescript(
+        "CREATE TABLE jobs (company TEXT, title TEXT, applied_at TEXT);"
+        "INSERT INTO jobs VALUES ('ООО Ромашка','Junior QA','2026-12-01');"
+        "INSERT INTO jobs VALUES ('Лютик','Senior Dev','2026-12-01');"
+        "INSERT INTO jobs VALUES ('Пусто','Dev','');")
+    con.commit()
+    con.close()
+    assert rg.applied_company_ranks(db) == {"ромашка": {"junior"},
+                                            "лютик": {"senior"}}
+    assert rg.rank_conflict("Ромашка", "Junior Dev", db) == ""
+    assert "junior" in rg.rank_conflict("ООО «Ромашка»",
+                                        "Senior Dev", db)
+    assert rg.rank_conflict("Ромашка", "Разработчик", db) == ""  # ранг неясен
+    assert rg.rank_conflict("Другая", "Senior Dev", db) == ""
+    # гейт-раннер и wave_rabota подключили гвард (по исходнику — регрессия
+    # на выпиливание)
+    gr_src = (BASE / "core" / "gate_runner.py").read_text(encoding="utf-8")
+    wr_src = (BASE / "core" / "wave_rabota.py").read_text(encoding="utf-8")
+    assert "rank_conflict" in gr_src, "гейт-раннер без ранг-гварда"
+    assert "applied_company_ranks" in wr_src, "rabota-волна без ранг-гварда"
+    return True
+
+
+check("ранги/норм-компания/конфликт/подключение в гейты", t_rank_gate)
+
 print("=== 37. Волна rabota: wave_rabota.py — допуск/трекер/стопы/паузы ===")
 
 

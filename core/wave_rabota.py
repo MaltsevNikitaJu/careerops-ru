@@ -83,6 +83,21 @@ def admit(cands: list[dict], cfg: dict) -> list[dict]:
     good_re = re.compile(good, re.I) if good else None
     scam_re = re.compile(scam, re.I) if scam else None
     from core.gate_runner import find_score
+    from lib.rank_gate import applied_company_ranks, norm_company, rank_of
+    import hashlib
+    import sqlite3
+    # ранг-карта откликнутых компаний (одна на волну — индекс read-only)
+    try:
+        _ranks = applied_company_ranks()
+    except Exception:
+        _ranks = {}
+    con = None
+    if _ranks:
+        try:
+            idx = (Path(__file__).parent.parent / "data" / "index.db")
+            con = sqlite3.connect(f"file:{idx.as_posix()}?mode=ro", uri=True)
+        except sqlite3.Error:
+            con = None
     out = []
     for c in cands:
         title = str(c.get("title") or "")
@@ -95,7 +110,26 @@ def admit(cands: list[dict], cfg: dict) -> list[dict]:
             score, _src = find_score(vid)
             if score < th:
                 continue  # неоцененное/ниже порога — не откликаем
+        # ранг-гвард: компания кандидата — из индекса по URL (ключ sha1)
+        if con is not None and _ranks and c.get("url"):
+            try:
+                key = hashlib.sha1(str(c["url"]).encode("utf-8")) \
+                    .hexdigest()[:16]
+                row = con.execute(
+                    "SELECT company FROM jobs WHERE job_key = ?",
+                    (key,)).fetchone()
+                nc = norm_company(row[0]) if row and row[0] else ""
+                want = rank_of(title)
+                if nc and want and (nc in _ranks
+                                    and want not in _ranks[nc]):
+                    print(f"· ранг-гвард: {title[:40]} — в «{row[0].strip()}»"
+                          f" уже есть отклик другого ранга, скип")
+                    continue
+            except sqlite3.Error:
+                pass
         out.append(c)
+    if con is not None:
+        con.close()
     return out
 
 
