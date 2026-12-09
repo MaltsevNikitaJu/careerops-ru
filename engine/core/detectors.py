@@ -293,22 +293,29 @@ JS_SUBMIT = """() => {
 
 def in_negotiations(pg, vid: str) -> str:
     """Истина отклика: точный матч id в negotiations (правило №14).
-    Возвращает: found | not_found | check_failed."""
-    try:
-        pg.goto("https://tyumen.hh.ru/applicant/negotiations",
-                wait_until="domcontentloaded", timeout=25000)
-        pg.wait_for_timeout(3000)
-        for page_n in range(3):  # первые 3 страницы = 60 свежих
-            found = pg.evaluate(
-                """(v) => !!document.querySelector(
-                    'a[href*="/vacancy/' + v + '?"]')""", str(vid))
-            if found:
-                return "found"
-            if page_n < 2:
-                pg.goto(f"https://tyumen.hh.ru/applicant/negotiations"
-                        f"?page={page_n + 1}",
-                        wait_until="domcontentloaded", timeout=20000)
-                pg.wait_for_timeout(2500)
-        return "not_found"
-    except Exception as e:
-        return f"check_failed:{str(e)[:80]}"
+    Возвращает: found | not_found | check_failed.
+
+    Боевой урок 09.12: сразу после сабмита список мог ещё не
+    прогрузиться (или рендерился анонимным при смене кук) — один
+    ретрай с паузой спасает от ложного not_applied."""
+    for attempt in range(2):
+        try:
+            pg.goto("https://tyumen.hh.ru/applicant/negotiations",
+                    wait_until="domcontentloaded", timeout=25000)
+            pg.wait_for_timeout(4000 if attempt else 3000)
+            for page_n in range(3):  # первые 3 страницы = 60 свежих
+                found = pg.evaluate(
+                    """(v) => !!document.querySelector(
+                        'a[href*="/vacancy/' + v + '?"]')""", str(vid))
+                if found:
+                    return "found"
+                if page_n < 2:
+                    pg.goto(f"https://tyumen.hh.ru/applicant/negotiations"
+                            f"?page={page_n + 1}",
+                            wait_until="domcontentloaded", timeout=20000)
+                    pg.wait_for_timeout(2500)
+        except Exception as e:
+            if attempt:
+                return f"check_failed:{str(e)[:80]}"
+            pg.wait_for_timeout(3000)
+    return "not_found"
