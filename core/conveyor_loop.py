@@ -198,7 +198,9 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
         # liveness: мёртвые вакансии НЕ занимают слоты волн (боевой
         # урок 05.12: топ-4 strong_apply оказались архивом, движок
         # сжигал слоты и паузы на пустых страницах отклика)
-        (["core/check_liveness.py"], "4/8 актуальность"),
+        # лимит 80: без кэпа шаг шёл ВЕСЬ пайп (300+, до часа) —
+        # freshest-80 это ровно зона отбора волн (боевой тайминг 09.12)
+        (["core/check_liveness.py", "--limit", "80"], "4/8 актуальность"),
     ]
     for cmd, label in steps:
         if _stop_requested():
