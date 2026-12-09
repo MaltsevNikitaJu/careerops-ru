@@ -187,7 +187,21 @@ def exclude_done(candidates: list[dict], events: Events,
             and f"{platform}:{c.get('vid', '')}" not in canon]
     if not skip_waiting_human:
         return done
-    wait = {str(r.get("vid")) for r in events.waiting_human(platform)}
+    # капча-очередь с правом на ретрай: запись старше CAPTCHA_RETRY_DAYS
+    # (3) больше не блокирует vid — человек мог решить капчу в браузере
+    # движка, а наш журнал этого не видел (боевой урок 05-09.12:
+    # 17 позиций висели мёртвым грузом и никогда не ретраились)
+    from datetime import datetime, timedelta
+    horizon = datetime.now() - timedelta(days=3)
+    wait = set()
+    for r in events.waiting_human(platform):
+        ts = str(r.get("ts") or "")
+        try:
+            stale = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S") <= horizon
+        except ValueError:
+            stale = False
+        if not stale:
+            wait.add(str(r.get("vid")))
     return [c for c in done if str(c.get("vid", "")) not in wait]
 
 

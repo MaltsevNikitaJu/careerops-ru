@@ -202,6 +202,14 @@ JS_TASKS = """([PREF_RE_STR, C]) => {
             t.dispatchEvent(new Event('input', {bubbles: true}));
             acted++;
         });
+        // чекбоксы-согласия (name^="task_"): неотмеченные — отметить
+        // (боевой урок 09.12: «офис м.Сокол…» + 2 чекбокса → форма
+        // невалидна, сабмит пусто кликал, волна blocked; textarea к
+        // тому моменту уже заполнены черновиком hh — acted=0 честно)
+        tb.querySelectorAll('input[type=checkbox][name^="task_"]')
+            .forEach(cb => {
+                if (!cb.checked) { cb.click(); acted++; }
+            });
         // радио: label[data-qa=cell] с input (value=числовой id варианта)
         const radios = [...tb.querySelectorAll(
             'label[data-qa="cell"] input[type=radio]')];

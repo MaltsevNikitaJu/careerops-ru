@@ -186,7 +186,12 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
         # сессии — нулевым шагом: hh роняет сессию (TTL/скачки между
         # профилями), волны тогда молча гоняют not_applied (сожжённый
         # день 05.12); keeper входит сам по кредам из профиля
-        (["core/session_keeper.py"], "0/8 сессии"),
+        # сессию hh проверяем ТОЛЬКО когда демон сам ведёт hh: два
+        # живых браузера на одних куках (наш keeper + чужой движок на
+        # трансплантате) hh воспринимает как угон и роняет сессию —
+        # боевой урок 09.12 (сессия умирала за минуты)
+        *([(["core/session_keeper.py"], "0/8 сессии")]
+          if any(b == "hh" for b, _ in waves) else []),
         (["core/scan.py"], "1/8 скан бордов"),
         (["core/fetch_jds.py", str(jd_limit)], "2/8 загрузка JD"),
         (["core/auto_triage.py", "--rebuild-index"], "3/8 авто-триаж"),
@@ -244,7 +249,14 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
 
     # 7/8: сбор переговоров/чатов hh (read-only; локи внутри адаптера,
     # занятость волной невозможна — мы и есть волна; exit 9 = профиль
-    # занят → шаг считается пропущенным, не ошибкой)
+    # занят → шаг считается пропущенным, не ошибкой). Пропускаем, когда
+    # демон не ведёт hh (профиль hh занят другим движком — сессию
+    # перекрывать нельзя, 09.12: старый движок на hh, наш — rabota)
+    if not any(b == "hh" for b, _ in waves):
+        cycle.append({"step": "7/8 сбор чатов hh", "ok": True,
+                      "skipped": "демон без hh-волн — профиль hh не трогаем"})
+        _write_state(last_cycle=cycle)
+        return {"cycle": cycle, "broken": None}
     if _stop_requested():
         return {"cycle": cycle, "broken": None, "stopped": True}
     _write_state(current_step="7/8 сбор чатов")
