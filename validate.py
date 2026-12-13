@@ -1413,6 +1413,9 @@ def t_engine_detectors():
         def goto(self, *_a, **_k):
             raise RuntimeError("boom")
 
+        def wait_for_timeout(self, *_a, **_k):  # ретрай-пауза зонда
+            pass
+
     class _Ok:
         def evaluate(self, *_a, **_k):
             return {"state": "FORM"}

@@ -124,18 +124,36 @@ def run(vid: str, fullstack: bool, dry: bool):
             viewport={"width": 1280, "height": 900}, locale="ru-RU")
         pg = ctx.pages[0] if ctx.pages else ctx.new_page()
 
-        # --- сессия ---
+        # --- сессия (позитивная проба: applicant-меню = жива;
+        # ложные «Войти» стопили волны весь вечер 13.12) ---
         pg.goto("https://tyumen.hh.ru/", wait_until="domcontentloaded",
                 timeout=30000)
-        pg.wait_for_timeout(2000)
-        # «Войти» бывает и кнопкой, и ССЫЛКОЙ (редизайн hh 12.25: боевой
-        # урок 05.12 — гарды смотрели только button, сессия умерла, волна
-        # молча гоняла not_applied весь день)
-        if pg.evaluate("""() => [...document.querySelectorAll(
-                    'button, header a, a[data-qa="login"]')]
-                .some(el => ((el.innerText||'').trim()==='Войти'
-                          || (el.getAttribute('href')||'').includes('login'))
-                     && el.offsetParent!==null)"""):
+        pg.wait_for_timeout(3000)
+        probe = pg.evaluate("""() => {
+  // позитивная проба: applicant-меню ЕСТЬ = жива (ложняки «Войти»-в-href
+  // стопили hh-волны весь вечер 13.12 при живой сессии)
+  const app = document.querySelector(
+    'a[href*="/applicant/negotiations"], ' +
+    'a[href*="/applicant/resumes"], [data-qa="mainmenu_applicant"]');
+  if (app && app.offsetParent !== null) return 'alive';
+  const enter = [...document.querySelectorAll('button, a')].some(
+    e => (e.textContent || '').trim() === 'Войти' && e.offsetParent !== null);
+  return enter ? 'dead' : 'unknown';
+}""")
+        if probe == "dead" or probe == "unknown":
+            pg.wait_for_timeout(4000)  # мог не догрузиться
+            probe = pg.evaluate("""() => {
+  // позитивная проба: applicant-меню ЕСТЬ = жива (ложняки «Войти»-в-href
+  // стопили hh-волны весь вечер 13.12 при живой сессии)
+  const app = document.querySelector(
+    'a[href*="/applicant/negotiations"], ' +
+    'a[href*="/applicant/resumes"], [data-qa="mainmenu_applicant"]');
+  if (app && app.offsetParent !== null) return 'alive';
+  const enter = [...document.querySelectorAll('button, a')].some(
+    e => (e.textContent || '').trim() === 'Войти' && e.offsetParent !== null);
+  return enter ? 'dead' : 'unknown';
+}""")
+        if probe == "dead":
             ctx.close()
             emit("login_dead")
             return 3

@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import time
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -41,6 +42,7 @@ sys.path.insert(0, str(BASE))
 
 STATE = BASE / "data" / "conveyor-state.json"
 STOP_FLAG = BASE / "data" / "conveyor-stop.flag"
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # без консолей
 EVENTS_PATH = BASE / "data" / "events.jsonl"  # путь из bootstrap
 
 # sentinel-обработчик: спим «по-настоящему», но сигнал будит раньше
@@ -158,10 +160,17 @@ def _applied_rows_since(started_iso: str) -> list[dict]:
 
 
 def _run_step(cmd: list[str], label: str, cycle: list) -> bool:
+    from core import oplog
     print(f"\n{'=' * 52}\n  {label}\n{'=' * 52}", flush=True)
     _write_state(current_step=label)
-    r = subprocess.run([sys.executable] + cmd, cwd=str(BASE))
+    t0 = time.time()
+    r = subprocess.run([sys.executable] + cmd, cwd=str(BASE),
+                       creationflags=_NO_WINDOW)
     ok = r.returncode == 0
+    oplog.log("step", step=label, ok=ok, code=r.returncode,
+              seconds=round(time.time() - t0))
+    if not ok:
+        oplog.warn("step-failed", step=label, code=r.returncode)
     cycle.append({"step": label, "ok": ok})
     _write_state(last_cycle=cycle)
     return ok
@@ -265,7 +274,7 @@ def one_cycle(waves: list[tuple[str, int]], jd_limit: int, dry: bool,
     print("\n" + "=" * 52 + "\n  7/8 сбор чатов hh\n" + "=" * 52,
           flush=True)
     r = subprocess.run([sys.executable, "core/chat_adapter.py"],
-                       cwd=str(BASE))
+                       cwd=str(BASE), creationflags=_NO_WINDOW)
     cycle.append({"step": "7/8 сбор чатов hh", "ok": r.returncode == 0,
                   "skipped": "профиль занят — скип" if r.returncode == 9
                   else None})
@@ -365,6 +374,9 @@ def main(argv: list[str] | None = None) -> int:
                      current_step=None)
         print(f"\n== цикл {cycles} завершён, откликов с старта: {applied}",
               flush=True)
+        from core import oplog
+        oplog.log("cycle", n=cycles, applies_total=applied,
+                  broken=res.get("broken"))
         if a.once or _stop_requested():
             break
         pause = a.interval_min * 60

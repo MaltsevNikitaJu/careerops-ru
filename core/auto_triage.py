@@ -123,6 +123,8 @@ if __name__ == "__main__":
     # СНАЧАЛА канон (триаж-лог), ПОТОМ индекс: reindex свернёт новые
     # скоры в index.db — и витрина, и волны видят одно и то же
     result = triage_all()
+    from core import oplog
+    oplog.log("triage", **result)
     print(f"авто-триаж: +{result['added']} строк в триаж-лог "
           f"(из них с JD: {result['with_jd']}; пул {result['pool']})")
     if a.rebuild_index:

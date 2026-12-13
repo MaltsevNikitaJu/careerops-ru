@@ -72,8 +72,7 @@ def start(cmd: list[str], out: str) -> None:
         subprocess.Popen(
             [sys.executable, "-X", "utf8", "-u"] + cmd,
             cwd=str(BASE), stdout=fh, stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             close_fds=True)
 
 

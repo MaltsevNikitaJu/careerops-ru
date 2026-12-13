@@ -204,6 +204,8 @@ def run(vid: str, letter: Path | None, live: bool) -> int:
         cmd.append("--dry")
     print(f"{ENGINE_MARKER} {'БОЙ' if live else 'DRY'} {' '.join(cmd[1:])}")
     r = subprocess.run(cmd, capture_output=True, text=True,
+                       creationflags=getattr(subprocess,
+                                             'CREATE_NO_WINDOW', 0),
                        encoding="utf-8", errors="replace", timeout=600)
     out = r.stdout.strip().splitlines()
     emit = next((l for l in out if l.startswith("{")), "")

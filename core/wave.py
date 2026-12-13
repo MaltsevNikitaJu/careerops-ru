@@ -229,6 +229,8 @@ def run_one(vid: str, dry: bool) -> tuple[int, bool]:
     cmd = [sys.executable, str(GATE_RUNNER), vid, "--dry" if dry else "--live"]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True,
+                           creationflags=getattr(subprocess,
+                                                 'CREATE_NO_WINDOW', 0),
                            encoding="utf-8", errors="replace",
                            timeout=900, cwd=str(BASE))
     except subprocess.TimeoutExpired:
@@ -371,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     finally:
         lock.release()
+    from core import oplog
+    oplog.log("wave-hh", **st)
     print(f"\nИТОГ волны: applied={st['applied']} dry_ok={st['dry_ok']} "
           f"already={st['already']} гейты={st['gates']} прочее={st['other']}")
     return code

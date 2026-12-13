@@ -38,6 +38,23 @@ JS_JD = """() => {
 }"""
 
 
+def _strike_pending(url: str) -> None:
+    """Строку Pending → Processed (зачёркнутую): корка мёртвых не
+    возвращается в батчи. Хелпер check_liveness не матчит наш формат
+    строки (split()[2]=']'), закрываем сами — по префиксу URL."""
+    p = BASE / "data" / "pipeline.md"
+    text = p.read_text(encoding="utf-8")
+    pref = f"- [ ] {url} "
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.startswith(pref) or ln.rstrip() == f"- [ ] {url}":
+            lines[i] = "- [x] ~~" + ln[6:] + "~~ (jd-dead)"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+_STRUCK: list = []
+
+
 def browser_fetch_hh(jobs: list[dict]) -> tuple[int, int]:
     """JD hh через playwright на профиле движка. → (ok, всего)."""
     from engine.core.bootstrap import PROFILE_HH
@@ -64,7 +81,12 @@ def browser_fetch_hh(jobs: list[dict]) -> tuple[int, int]:
                         pg.wait_for_timeout(2200)
                         txt = pg.evaluate(JS_JD)
                         if not txt or len(txt) < 200:
-                            print("— пусто/не страница")
+                            print("— пусто/не страница (закрываю строку)")
+                            # «Вам недоступна эта вакансия»/архив —
+                            # корка pending: закрываем, чтобы не
+                            # возвращаться каждый цикл (как liveness)
+                            _strike_pending(j["url"])
+                            _STRUCK.append(j["url"])
                             continue
                         h = hashlib.sha256(j["url"].encode()) \
                             .hexdigest()[:16]
@@ -103,7 +125,8 @@ def pending_without_jd(db: Path, limit: int) -> list[dict]:
         ORDER BY CASE WHEN j.portal = 'hh' THEN 0
                       WHEN j.portal = 'habr' THEN 1
                       WHEN j.portal = 'rabota' THEN 2
-                      ELSE 3 END
+                      ELSE 3 END,
+                 COALESCE(NULLIF(j.first_seen, ''), j.posted) DESC
         LIMIT ?
     """, (limit,)).fetchall()
     con.close()
@@ -143,6 +166,9 @@ def run(limit: int = 50, urls_only: bool = False) -> int:
     ok += fetched
     total += len(rest)
     print(f"\nИТОГ: {ok}/{total} JD загружено")
+    from core import oplog
+    oplog.log("jd-fetch", ok=ok, total=total,
+              dead=len(_STRUCK))
     return ok
 
 

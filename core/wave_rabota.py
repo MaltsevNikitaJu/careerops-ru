@@ -325,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     finally:
         lock.release()
+    from core import oplog
+    oplog.log("wave-rabota", **st)
     print(f"\nИТОГ волны rabota: applied={st['applied']} "
           f"dry_ok={st['dry_ok']} already={st['already']} "
           f"прочее={st['other']}")

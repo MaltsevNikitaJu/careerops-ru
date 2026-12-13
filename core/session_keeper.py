@@ -64,11 +64,34 @@ def write_state(**kw) -> None:
 
 
 def check_hh(pg) -> bool:
-    """Жива ли сессия hh на текущей странице (главная уже открыта)."""
+    """Жива ли сессия hh. ПОЗИТИВНАЯ проба: applicant-меню есть =
+    жива (ложные «Войти» в href гнали relogin в живую сессию —
+    no_form-фейлы весь вечер 13.12)."""
     pg.goto("https://hh.ru/", wait_until="domcontentloaded", timeout=30000)
-    pg.wait_for_timeout(2500)
+    pg.wait_for_timeout(3000)
     try:
-        return not pg.evaluate(JS_LOGIN_VISIBLE)
+        probe = pg.evaluate("""() => {
+          const app = document.querySelector(
+            'a[href*="/applicant/negotiations"], ' +
+            'a[href*="/applicant/resumes"], ' +
+            '[data-qa="mainmenu_applicant"]');
+          if (app && app.offsetParent !== null) return 'alive';
+          const enter = [...document.querySelectorAll('button, a')]
+            .some(e => (e.textContent || '').trim() === 'Войти'
+                   && e.offsetParent !== null);
+          return enter ? 'dead' : 'unknown';
+        }""")
+        if probe == "unknown":  # не догрузился — переждать и повторить
+            pg.wait_for_timeout(4000)
+            probe = pg.evaluate("""() => {
+              const app = document.querySelector(
+                'a[href*="/applicant/negotiations"], ' +
+                'a[href*="/applicant/resumes"], ' +
+                '[data-qa="mainmenu_applicant"]');
+              return app && app.offsetParent !== null ? 'alive'
+                : 'unknown';
+            }""")
+        return probe == "alive"
     except Exception:
         return False  # зонд упал — считаем мёртвой (безопаснее)
 
@@ -174,6 +197,8 @@ def run(check_only: bool = False) -> dict:
             if alive:
                 out["hh"] = {"ok": True, **out["hh"]}
                 print("hh: сессия жива")
+                from core import oplog
+                oplog.log("session-alive")
             elif check_only or not (login and password):
                 out["hh"] = {"ok": False, **out["hh"],
                              "note": "нет кредов hh_login/hh_password"
@@ -186,12 +211,16 @@ def run(check_only: bool = False) -> dict:
                 if res == "ok":
                     out["hh"] = {"ok": True, **out["hh"], "relogin": True}
                     print("hh: вход выполнен ✓")
+                    from core import oplog
+                    oplog.log("relogin-ok")
                 else:
                     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
                     pg.screenshot(path=str(SCREENSHOTS / "hh_login_fail.png"))
                     out["hh"] = {"ok": False, **out["hh"], "note": res}
                     print(f"hh: вход не вышел ({res}) — скрин "
                           "output/screenshots/hh_login_fail.png")
+                    from core import oplog
+                    oplog.error("relogin-fail", reason=res)
         finally:
             ctx.close()
     write_state(**out)
