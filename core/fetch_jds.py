@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """fetch_jds.py — пакетная загрузка JD для pending вакансий.
 
-SSR через requests (без браузера): hh отдаёт HTML напрямую.
-Результат — текст в jds/{sha16}.md (архив), индекс подхватит.
+hh: БРАУЗЕРОМ на живом профиле (анти-бот 13.12 закрыл голый requests
+403-ми на весь батч) — лок 'wave' как у волны, шаг демона идёт до
+волн, конфликта нет. Прочие борды — прежний SSR-requests.
+Результат — архив jds/, индекс подхватит.
 
 Запуск: python core/fetch_jds.py [N] [--urls-only]
 """
 import argparse
+import hashlib
 import re
 import sys
 import time
@@ -24,6 +27,65 @@ import sqlite3
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
       "Chrome/130.0.0.0 Safari/537.36"}
+
+JS_JD = """() => {
+  const d = document.querySelector('[data-qa="vacancy-description"]')
+    || document.querySelector('.vacancy-description');
+  if (d) return (d.innerText || '').trim();
+  const h1 = document.querySelector('h1[data-qa="vacancy-title"]');
+  if (!h1) return '';  // не страница вакансии
+  return (document.body.innerText || '').trim().slice(0, 12000);
+}"""
+
+
+def browser_fetch_hh(jobs: list[dict]) -> tuple[int, int]:
+    """JD hh через playwright на профиле движка. → (ok, всего)."""
+    from engine.core.bootstrap import PROFILE_HH
+    from engine.core.locks import ProfileLock
+    lock = ProfileLock(PROFILE_HH, "wave")
+    if not lock.acquire():
+        print("  (профиль hh занят — JD-hh скип в этом прогоне)")
+        return 0, len(jobs)
+    ok = 0
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            ctx = pw.chromium.launch_persistent_context(
+                str(PROFILE_HH), headless=True, locale="ru-RU",
+                viewport={"width": 1280, "height": 900})
+            try:
+                pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+                for i, j in enumerate(jobs, 1):
+                    print(f"  [{i}/{len(jobs)}] {j['title'][:40]}…",
+                          end=" ", flush=True)
+                    try:
+                        pg.goto(j["url"], wait_until="domcontentloaded",
+                                timeout=30000)
+                        pg.wait_for_timeout(2200)
+                        txt = pg.evaluate(JS_JD)
+                        if not txt or len(txt) < 200:
+                            print("— пусто/не страница")
+                            continue
+                        h = hashlib.sha256(j["url"].encode()) \
+                            .hexdigest()[:16]
+                        jf = BASE / "jds" / f"{h}.txt"
+                        jf.parent.mkdir(exist_ok=True)
+                        jf.write_text(
+                            f"URL: {j['url']}\nКомпания: "
+                            f"{j['company'] or '?'}\nТитул: "
+                            f"{j['title'] or '?'}\nОпубликовано: ?\n"
+                            f"--- JD вербатим ---\n{txt}",
+                            encoding="utf-8")
+                        ok += 1
+                        print(f"✓ {len(txt)} симв")
+                    except Exception as e:
+                        print(f"✗ {str(e)[:45]}")
+                    time.sleep(1.8)  # вежливость к hh
+            finally:
+                ctx.close()
+    finally:
+        lock.release()
+    return ok, len(jobs)
 
 
 def pending_without_jd(db: Path, limit: int) -> list[dict]:
@@ -52,12 +114,21 @@ def pending_without_jd(db: Path, limit: int) -> list[dict]:
 def run(limit: int = 50, urls_only: bool = False) -> int:
     jobs = pending_without_jd(DB_PATH, limit)
     print(f"без JD: {len(jobs)} (лимит {limit})")
-    fetched = 0
-    for i, j in enumerate(jobs, 1):
-        if urls_only:
+    if urls_only:
+        for j in jobs:
             print(f"  {j['url']}")
-            continue
-        print(f"  [{i}/{len(jobs)}] {j['title'][:40]}...", end=" ", flush=True)
+        return 0
+    # hh — браузером (403 на requests с 13.12); прочие — SSR как раньше
+    hh = [j for j in jobs if "hh.ru" in (j["url"] or "")]
+    rest = [j for j in jobs if "hh.ru" not in (j["url"] or "")]
+    ok = total = 0
+    if hh:
+        ok_hh, n = browser_fetch_hh(hh)
+        ok += ok_hh
+        total += n
+    fetched = 0
+    for i, j in enumerate(rest, 1):
+        print(f"  [{i}/{len(rest)}] {j['title'][:40]}...", end=" ", flush=True)
         try:
             txt = fetch_jd_to_archive(j["url"], company=j["company"] or "?",
                                       title=j["title"] or "?", posted="?")
@@ -69,8 +140,10 @@ def run(limit: int = 50, urls_only: bool = False) -> int:
         except Exception as e:
             print(f"✗ {str(e)[:50]}")
         time.sleep(1.5)  # вежливость
-    print(f"\nИТОГ: {fetched}/{len(jobs)} JD загружено")
-    return fetched
+    ok += fetched
+    total += len(rest)
+    print(f"\nИТОГ: {ok}/{total} JD загружено")
+    return ok
 
 
 if __name__ == "__main__":
