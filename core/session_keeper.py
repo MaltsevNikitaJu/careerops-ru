@@ -183,46 +183,60 @@ def login_hh(pg, login: str, password: str) -> str:
 
 def run(check_only: bool = False) -> dict:
     from engine.core.bootstrap import PROFILE_HH, SCREENSHOTS
+    from engine.core.locks import ProfileLock
     from playwright.sync_api import sync_playwright
     login, password = creds()
+    # лок-дисциплина: шаг чатов/волна могут держать профиль — ждать,
+    # а не падать (6 ночных падений шага «0/8 сессии» 14.12)
+    gate = ProfileLock(PROFILE_HH, "chat")
+    waited = 0
+    while not gate.acquire():
+        if waited >= 120:
+            return {"hh": {"ok": None,
+                           "note": "профиль занят — проверка отложена"}}
+        time.sleep(5)
+        waited += 5
     out = {"hh": {"checked": time.strftime("%Y-%m-%d %H:%M:%S")}}
-    with sync_playwright() as pw:
-        PROFILE_HH.mkdir(parents=True, exist_ok=True)
-        ctx = pw.chromium.launch_persistent_context(
-            str(PROFILE_HH), headless=True, locale="ru-RU",
-            viewport={"width": 1280, "height": 900})
-        try:
-            pg = ctx.pages[0] if ctx.pages else ctx.new_page()
-            alive = check_hh(pg)
-            if alive:
-                out["hh"] = {"ok": True, **out["hh"]}
-                print("hh: сессия жива")
-                from core import oplog
-                oplog.log("session-alive")
-            elif check_only or not (login and password):
-                out["hh"] = {"ok": False, **out["hh"],
-                             "note": "нет кредов hh_login/hh_password"
-                             if not (login and password) else "мертва"}
-                print("hh: сессия мертва" + ("" if (login and password)
-                                             else " (креды не заданы)"))
-            else:
-                print("hh: сессия мертва — вхожу по кредам…")
-                res = login_hh(pg, login, password)
-                if res == "ok":
-                    out["hh"] = {"ok": True, **out["hh"], "relogin": True}
-                    print("hh: вход выполнен ✓")
+    try:
+        with sync_playwright() as pw:
+            PROFILE_HH.mkdir(parents=True, exist_ok=True)
+            ctx = pw.chromium.launch_persistent_context(
+                str(PROFILE_HH), headless=True, locale="ru-RU",
+                viewport={"width": 1280, "height": 900})
+            try:
+                pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+                alive = check_hh(pg)
+                if alive:
+                    out["hh"] = {"ok": True, **out["hh"]}
+                    print("hh: сессия жива")
                     from core import oplog
-                    oplog.log("relogin-ok")
+                    oplog.log("session-alive")
+                elif check_only or not (login and password):
+                    out["hh"] = {"ok": False, **out["hh"],
+                                 "note": "нет кредов hh_login/hh_password"
+                                 if not (login and password) else "мертва"}
+                    print("hh: сессия мертва" + ("" if (login and password)
+                                                 else " (креды не заданы)"))
                 else:
-                    SCREENSHOTS.mkdir(parents=True, exist_ok=True)
-                    pg.screenshot(path=str(SCREENSHOTS / "hh_login_fail.png"))
-                    out["hh"] = {"ok": False, **out["hh"], "note": res}
-                    print(f"hh: вход не вышел ({res}) — скрин "
-                          "output/screenshots/hh_login_fail.png")
-                    from core import oplog
-                    oplog.error("relogin-fail", reason=res)
-        finally:
-            ctx.close()
+                    print("hh: сессия мертва — вхожу по кредам…")
+                    res = login_hh(pg, login, password)
+                    if res == "ok":
+                        out["hh"] = {"ok": True, **out["hh"], "relogin": True}
+                        print("hh: вход выполнен ✓")
+                        from core import oplog
+                        oplog.log("relogin-ok")
+                    else:
+                        SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+                        pg.screenshot(path=str(SCREENSHOTS / "hh_login_fail.png"))
+                        out["hh"] = {"ok": False, **out["hh"], "note": res}
+                        print(f"hh: вход не вышел ({res}) — скрин "
+                              "output/screenshots/hh_login_fail.png")
+                        from core import oplog
+                        oplog.error("relogin-fail", reason=res)
+            finally:
+                ctx.close()
+    finally:
+        gate.release()
     write_state(**out)
     return out
 
