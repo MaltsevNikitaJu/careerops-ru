@@ -101,9 +101,12 @@ def triage_all(db_path: Path | None = None,
         note = "; ".join(reasons) if reasons else "нейтральная"
         if not jd:
             note = "без JD — по титулу; " + note
+        # формат всегда X.Y (5 → 5.0): регекс читателя (\d\.\d)/5
+        # не матчил целые — «5/5» оставлял гейт слепым (найдено
+        # живьём 14.12: скор 5.0 в индексе, 0.0 в гейте)
         lines.append(f"TRIAGE: {verdict} | ? | "
                      f"{(title or '?').replace('|', '/')} | "
-                     f"{score}/5 | {note} | {url or key}")
+                     f"{score:.1f}/5 | {note} | {url or key}")
         seen.add(m.group(1))
         added += 1
         if jd:
