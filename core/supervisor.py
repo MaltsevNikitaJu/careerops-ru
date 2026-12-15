@@ -91,6 +91,24 @@ def main() -> int:
     if not api_up():
         start(["core/dashboard_api.py"], "data/_api-run.log")
         log("API поднят супервизором")
+    # страж смены (вечный наблюдатель логов/демона): живёт пока
+    # жив стек; директива 15.12 «работает всегда пока работает
+    # остальное» — супервизор гарантирует и его
+    try:
+        import subprocess as _sp
+        r = _sp.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-CimInstance Win32_Process -Filter "
+             "\"Name='pythonw.exe'\" | Where-Object "
+             "{$_.CommandLine -match 'watchdog_shift'} | "
+             "Measure-Object).Count"], capture_output=True, text=True,
+            timeout=30)
+        if "1" not in (r.stdout or ""):
+            start(["core/watchdog_shift.py"],
+                  "data/logs/watchdog.log")
+            log("страж смены поднят супервизором")
+    except Exception:
+        pass
     return 0
 
 
