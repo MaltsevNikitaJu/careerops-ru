@@ -87,6 +87,7 @@ def build(title: str, seed: int = 0, texts: dict | None = None) -> str:
 if __name__ == "__main__":  # смоук из корня: python -m engine.core.letters
     # на заполненной машине пишет, на чистом клоне — OFF
     import sys
+    if sys.stdout:
     sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
     for t in ("Full stack разработчик Bitrix", "Senior Python Developer",
               "Frontend (Vue)"):

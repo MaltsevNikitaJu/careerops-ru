@@ -20,7 +20,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
 sys.stderr.reconfigure(encoding="utf-8")  # порт: в логе кириллица и «→»
 
 # запуск скриптом (python engine/hh_worker.py): движок — пакет engine,

@@ -19,7 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 

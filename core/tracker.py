@@ -108,6 +108,7 @@ def due_followups() -> list:
 
 
 if __name__ == "__main__":
+    if sys.stdout:
     sys.stdout.reconfigure(encoding="utf-8")
     import json
     cmd = sys.argv[1] if len(sys.argv) > 1 else "due"

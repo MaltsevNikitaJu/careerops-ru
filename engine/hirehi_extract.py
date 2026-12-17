@@ -133,5 +133,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.stdout:
     sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
     sys.exit(main())

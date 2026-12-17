@@ -15,7 +15,8 @@ import re
 import sys
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")
 
 
 def render(html_path: Path, out_pdf: Path, max_pages: int = 2) -> str:

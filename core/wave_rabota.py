@@ -43,7 +43,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows (cp1251)
 
 BASE = Path(__file__).resolve().parents[1]
 if str(BASE) not in sys.path:

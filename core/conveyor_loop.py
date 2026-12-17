@@ -36,7 +36,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")
 BASE = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE))
 
@@ -164,7 +165,11 @@ def _run_step(cmd: list[str], label: str, cycle: list) -> bool:
     print(f"\n{'=' * 52}\n  {label}\n{'=' * 52}", flush=True)
     _write_state(current_step=label)
     t0 = time.time()
-    r = subprocess.run([sys.executable] + cmd, cwd=str(BASE),
+    # -X utf8 обязателен: демон под pythonw спавнит шаги без консоли,
+    # без флага воркер умирает на импорте (36 циклов 15.12 умерли
+    # на «0/8 сессии» мгновенно; с флагом — подтверждено exit 0)
+    r = subprocess.run([sys.executable, "-X", "utf8"] + cmd,
+                       cwd=str(BASE),
                        creationflags=_NO_WINDOW)
     ok = r.returncode == 0
     oplog.log("step", step=label, ok=ok, code=r.returncode,

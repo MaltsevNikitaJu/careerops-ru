@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
-sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")
 
 # Статусная модель (правило №2)
 STATUSES = ("new", "applied", "skipped", "blocked", "failed",

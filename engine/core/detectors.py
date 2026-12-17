@@ -18,7 +18,8 @@ JS_STATE — один зонд, полный снимок попапа за од
 """
 import sys
 
-sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")
 
 from .bootstrap import load_engine_config
 

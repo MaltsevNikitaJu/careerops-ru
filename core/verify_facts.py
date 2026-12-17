@@ -122,6 +122,7 @@ if __name__ == "__main__":
     ap.add_argument("letter")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
+    if sys.stdout:
     sys.stdout.reconfigure(encoding="utf-8")
     r = verify(Path(a.letter))
     if a.json:

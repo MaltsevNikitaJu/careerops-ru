@@ -21,7 +21,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
+if sys.stdout:
+    sys.stdout.reconfigure(encoding="utf-8")
 
 # Прямой запуск `python engine/rabota_respond.py` кладёт в sys.path каталог
 # engine/, а не корень репо — без этого пакета engine не видно.
